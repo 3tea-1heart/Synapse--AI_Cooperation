@@ -766,11 +766,67 @@ public partial class MainWindow : Window
         var fullPath = acp.DiscoverExecutable(ov);
         if (string.IsNullOrEmpty(fullPath)) { MessageBox.Show($"未找到 {acp.DisplayName} 可执行文件。", "提示"); return; }
         var hint = acp.HarnessId == "workbuddy" ? "codebuddy（进入后输入 /login 回车登录）" : "traecli";
-        Process.Start(new ProcessStartInfo("powershell.exe")
+        var proc = Process.Start(new ProcessStartInfo("powershell.exe")
         {
             UseShellExecute = true,
             Arguments = $"-NoExit -Command \"Write-Host '请在下方完成 {hint}，完成后关闭窗口并回到 Synapse 点刷新状态。' -ForegroundColor Cyan; & '{fullPath.Replace("'", "''")}'\""
         });
+        // Auto-evict stale warm session & auto-reprobe when the user closes the login terminal!
+        _registry.SessionPool.EvictAdapter(acp.AdapterId);
+        if (proc is not null)
+        {
+            TxtCockpitRunStatus.Text = $"已打开 {FeedbackExtractor.ShortAgentName($"agent-{acp.HarnessId}")} 官方登录终端，关闭窗口后将自动刷新状态…";
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await proc.WaitForExitAsync();
+                    await Dispatcher.InvokeAsync(async () =>
+                    {
+                        await RunProbeAllAsync(silentIfFast: true);
+                        TxtCockpitRunStatus.Text = $"检测到登录终端已关闭，已自动重新探测 {FeedbackExtractor.ShortAgentName($"agent-{acp.HarnessId}")} 状态";
+                    });
+                }
+                catch { }
+            });
+        }
+    }
+
+    private void BtnSyncGitCommits_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedProjectId is null) { MessageBox.Show("请先选择项目。", "提示"); return; }
+        var proj = _service.Store.GetProject(_selectedProjectId);
+        if (proj is null || !proj.IsGitRepo) { MessageBox.Show("当前项目不是 Git 仓库。", "提示"); return; }
+        try
+        {
+            var psi = new ProcessStartInfo("git")
+            {
+                WorkingDirectory = proj.RootPath,
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            psi.ArgumentList.Add("log");
+            psi.ArgumentList.Add("-n10");
+            psi.ArgumentList.Add("--pretty=format:%h|%ai|%s");
+            using var gp = Process.Start(psi)!;
+            var output = gp.StandardOutput.ReadToEnd();
+            gp.WaitForExit(5000);
+            int added = 0;
+            foreach (var ln in output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Reverse())
+            {
+                var parts = ln.Split('|', 3);
+                if (parts.Length < 3) continue;
+                var r = _service.PostMessage(proj.ProjectId, "cockpit", "lead",
+                    $"**[Git `{parts[0]}`]** {parts[2]}\n> {parts[1]}", source: "sync-git", isDemo: proj.IsDemo);
+                if (r.Sent) added++;
+            }
+            LoadWorkspaceMessages();
+            RefreshLiveFeedAndWaiting();
+            TxtCockpitRunStatus.Text = added > 0 ? $"✓ 已同步 {added} 条最新 Git 提交到工作台上下文" : "Git 提交已是最新（无新增）";
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "同步失败"); }
     }
 
     // ─── Project, Task, Settings & Demo Helpers ──────────────────────

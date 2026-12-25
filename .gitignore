@@ -14,3 +14,5 @@ release/*.exe
 release-v0.5/*.exe
 release-v0.6/*.exe
 TestResults/
+
+release-v0.6-rc2/*.exe

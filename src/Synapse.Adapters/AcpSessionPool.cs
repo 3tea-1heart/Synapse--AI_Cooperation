@@ -25,6 +25,7 @@ public sealed record AcpPoolSessionInfo(
 public sealed class AcpSessionPool : IDisposable
 {
     private readonly ConcurrentDictionary<string, PooledAcpSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _createGate = new();
     private bool _disposed;
 
     public int ActiveCount => _sessions.Count;
@@ -69,9 +70,18 @@ public sealed class AcpSessionPool : IDisposable
         // Allow at most 1 transparent respawn if a previously warm session had exited cleanly before this turn
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            var session = _sessions.GetOrAdd(key, _ => new PooledAcpSession(
-                adapterId, protocol, exePath, baseAcpArgs, modelViaFlag, modelViaConfig, setTraeModelOption,
-                request.WorkspacePath, request.ModelName));
+            PooledAcpSession session;
+            lock (_createGate)
+            {
+                if (!_sessions.TryGetValue(key, out session!) || session.IsDead)
+                {
+                    if (session is not null) EvictAndDispose(key, session);
+                    session = new PooledAcpSession(
+                        adapterId, protocol, exePath, baseAcpArgs, modelViaFlag, modelViaConfig, setTraeModelOption,
+                        request.WorkspacePath, request.ModelName);
+                    _sessions[key] = session;
+                }
+            }
 
             if (session.IsDead)
             {
@@ -110,8 +120,8 @@ public sealed class AcpSessionPool : IDisposable
                 var res = await session.SendPromptAsync(request, onEvent, extractUpdateText, extractErrorMessage, ct);
                 if (!res.Succeeded)
                 {
-                    // Evict immediately on auth errors, crashes, or broken stream so next turn starts fresh!
-                    if (IsAuthError(res.Summary) || res.Error is "stream_closed" or "cancelled_killed" or "acp_fatal")
+                    // Evict immediately on auth errors, pending approval frames, crashes, or broken stream so next turn starts fresh!
+                    if (IsAuthError(res.Summary) || res.Error is "stream_closed" or "cancelled_killed" or "acp_fatal" or "approval_required")
                     {
                         EvictAndDispose(key, session);
                     }
@@ -133,9 +143,21 @@ public sealed class AcpSessionPool : IDisposable
         int removed = 0;
         foreach (var kv in _sessions.ToArray())
         {
-            if (kv.Value.IsDead || (kv.Value.TurnGate.CurrentCount > 0 && kv.Value.LastUsedAtUtc < cutoff))
+            if (kv.Value.IsDead)
             {
                 if (EvictAndDispose(kv.Key, kv.Value)) removed++;
+                continue;
+            }
+            if (kv.Value.LastUsedAtUtc < cutoff && kv.Value.TurnGate.Wait(0))
+            {
+                try
+                {
+                    if (EvictAndDispose(kv.Key, kv.Value)) removed++;
+                }
+                finally
+                {
+                    try { kv.Value.TurnGate.Release(); } catch { }
+                }
             }
         }
         return removed;

@@ -21,6 +21,7 @@ public static class Program
                   Synapse.Bridge status [--data-root <dir>]
                   Synapse.Bridge post --token <token> --project <id> --channel <ch> --text <msg> [--data-root <dir>]
                   Synapse.Bridge inbox --token <token> --project <id> [--data-root <dir>]
+                  Synapse.Bridge sync-git --project <id> [--repo <dir>] [--limit <n>] [--data-root <dir>]
                 """);
             return 0;
         }
@@ -90,6 +91,39 @@ public static class Program
                         throw new UnauthorizedAccessException("跨项目读取被拒绝");
                     var msgs = service.ReadInbox(pid, token.AgentId);
                     Console.WriteLine(JsonSerializer.Serialize(msgs.Select(m => new { m.Seq, m.Message.Channel, m.Message.SenderId, m.Message.Body, m.Message.CreatedAtUtc })));
+                    return 0;
+                }
+                case "sync-git":
+                {
+                    var pid = GetArg(args, "--project") ?? throw new ArgumentException("缺少 --project <id>");
+                    var proj = service.Store.GetProject(pid) ?? throw new KeyNotFoundException($"项目不存在: {pid}");
+                    var repoDir = GetArg(args, "--repo") ?? proj.RootPath;
+                    var lim = int.TryParse(GetArg(args, "--limit"), out var l) ? Math.Clamp(l, 1, 30) : 10;
+                    var psi = new System.Diagnostics.ProcessStartInfo("git")
+                    {
+                        WorkingDirectory = repoDir,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        StandardOutputEncoding = Encoding.UTF8
+                    };
+                    psi.ArgumentList.Add("log");
+                    psi.ArgumentList.Add($"-n{lim}");
+                    psi.ArgumentList.Add("--pretty=format:%h|%ai|%s");
+                    using var gp = System.Diagnostics.Process.Start(psi)!;
+                    var logOut = await gp.StandardOutput.ReadToEndAsync();
+                    gp.WaitForExit(5000);
+                    int added = 0;
+                    foreach (var ln in logOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Reverse())
+                    {
+                        var parts = ln.Split('|', 3);
+                        if (parts.Length < 3) continue;
+                        var body = $"**[Git {parts[0]}]** {parts[2]}\n> 提交时间：{parts[1]}";
+                        var r = service.PostMessage(pid, "discussion", "lead-git", body, source: "sync-git");
+                        if (r.Sent) added++;
+                    }
+                    Console.WriteLine(JsonSerializer.Serialize(new { synced = added, projectId = pid }));
                     return 0;
                 }
                 default:

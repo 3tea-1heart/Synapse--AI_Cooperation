@@ -193,6 +193,26 @@ public sealed class SynapseTests : IDisposable
     }
 
     [Fact]
+    public void S04_CrossProcessEmergencyStop_BlocksLongLivedBridgeClaimImmediately()
+    {
+        var dataDir = Path.Combine(_tempRoot, "s04-xproc", "data");
+        var wsDir = Path.Combine(_tempRoot, "s04-xproc", "ws");
+        using var desktop = new SynapseService(dataDir, wsDir, isCoordinatorOwner: true);
+        using var bridge = new SynapseService(dataDir, wsDir, isCoordinatorOwner: false);
+
+        var proj = desktop.RegisterProject("XProc", InitTempGitRepo("repo-s04x"));
+        var t = desktop.CreateTask(proj.ProjectId, "Bridge Claim Task", "g", "a", budgetCap: 1);
+
+        // Desktop toggles EmergencyStop AFTER bridge service was already constructed!
+        desktop.TriggerEmergencyStop("cross-process emergency stop test");
+
+        // Long-lived Bridge MUST reload Settings from SQLite and reject claim immediately!
+        var res = bridge.ClaimTask(t.TaskId, "agent-bridge", t.Version);
+        Assert.False(res.Success);
+        Assert.Contains("急停", res.Error);
+    }
+
+    [Fact]
     public void S05_ListRecentMessages_ReturnsNewest40Of151MixedChannels()
     {
         using var svc = CreateTempService("s05");

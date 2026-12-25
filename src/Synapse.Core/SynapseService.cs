@@ -297,6 +297,10 @@ public sealed class SynapseService : IDisposable
 
     public (bool Success, string? Error, TaskRecord? Task) ClaimTask(string taskId, string agentId, int expectedVersion, bool allowWhenPaused = false)
     {
+        // Cross-process S04 fix: reload fresh EmergencyStop / DispatchPaused directly from SQLite WAL
+        // so a long-lived Bridge MCP process immediately honors stop/pause toggled by Desktop!
+        Settings = Store.LoadSettings(Settings.ManagedDataRoot, Settings.ManagedWorkspacesRoot);
+
         if (Settings.EmergencyStopActive)
             return (false, "全局急停中，禁止认领任务", null);
         if (Settings.DispatchPaused && !allowWhenPaused)

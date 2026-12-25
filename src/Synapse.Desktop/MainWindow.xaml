@@ -297,6 +297,7 @@
                                     <Button Content="帮我评审当前项目" Padding="8,3" FontSize="11" Margin="0,0,6,0" Tag="请只读评审当前项目，用【建议】【风险】【需协作】格式列出最关键的 3 条改进点。" Click="BtnQuickPrompt_Click"/>
                                     <Button Content="检查潜在 Bug" Padding="8,3" FontSize="11" Margin="0,0,6,0" Tag="请检查本项目最可能的并发、安全或崩溃隐患，用【风险】列出位置与修法。" Click="BtnQuickPrompt_Click"/>
                                     <Button Content="提下一步任务建议" Padding="8,3" FontSize="11" Margin="0,0,6,0" Tag="请给出 2–3 条可以立即并行分工的任务提案，标明【需协作】对象。" Click="BtnQuickPrompt_Click"/>
+                                    <Button Content="同步 Git 提交动态" Padding="8,3" FontSize="11" Click="BtnSyncGitCommits_Click"/>
                                 </WrapPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
