@@ -114,7 +114,7 @@
                     <!-- Pre-flight Status Strip (GPT-6.2-Sol recommendation #3) -->
                     <Border Grid.Row="1" Background="#131926" BorderBrush="#26334D" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,10">
                         <DockPanel>
-                            <Button x:Name="BtnOpenLoginTerminal" DockPanel.Dock="Right" Content="打开登录终端" Padding="10,4" Margin="8,0,0,0" Visibility="Collapsed" Click="BtnOpenLoginTerminal_Click"/>
+                            <Button x:Name="BtnOpenLoginTerminal" DockPanel.Dock="Right" Content="重新登录 / 打开终端" Padding="10,4" Margin="8,0,0,0" Visibility="Collapsed" Click="BtnOpenLoginTerminal_Click"/>
                             <TextBlock x:Name="TxtPreflightBar" Text="预检：请选择项目与 Harness" FontSize="12" Foreground="#BFDBFE" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </DockPanel>
                     </Border>

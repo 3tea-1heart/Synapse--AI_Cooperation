@@ -167,7 +167,14 @@ public partial class MainWindow : Window
             : "";
 
         TxtPreflightBar.Text = $"工作目录：{dirText}  ·  范围：{scopeText}  ·  额度：{quotaText}  ·  状态：{connLabel}{block}";
-        BtnOpenLoginTerminal.Visibility = disc?.ConnectionState == ConnectionState.InstalledNotLoggedIn ? Visibility.Visible : Visibility.Collapsed;
+        // Always keep login/re-auth terminal button accessible for CLI harnesses that support interactive login
+        // (e.g., when a stale token still passes session/new but fails with 401 on prompt!)
+        BtnOpenLoginTerminal.Visibility = adapter is AcpGenericAdapter acp && !string.IsNullOrWhiteSpace(acp.LoginCommand)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        BtnOpenLoginTerminal.Content = disc?.ConnectionState == ConnectionState.InstalledNotLoggedIn
+            ? "打开登录终端"
+            : "重新登录终端";
     }
 
     private void LoadCockpitHistoryForProject()
@@ -306,6 +313,13 @@ public partial class MainWindow : Window
             aiBubble.Content = res.Succeeded ? finalText : $"[{res.Error ?? "未完成"}] {finalText}";
             _lastAiReplyText = finalText;
             _lastAiSender = agentId;
+            // If server rejected with 401/auth error, downgrade card status honestly instead of pretending Connected!
+            if (!res.Succeeded && (finalText.Contains("401", StringComparison.OrdinalIgnoreCase) || finalText.Contains("Authentication required", StringComparison.OrdinalIgnoreCase)))
+            {
+                var exAgent = _service.Store.GetAgent(agentId);
+                if (exAgent is not null)
+                    _service.Store.UpsertAgent(exAgent with { ConnectionState = ConnectionState.InstalledNotLoggedIn, WorkState = WorkState.Uncertain, StatusDetail = "认证已失效（401），请点击“打开登录终端”重新登录。" });
+            }
             TxtCockpitRunStatus.Text = res.Succeeded ? $"已完成 · {DateTime.Now:HH:mm:ss} · 可直接转交复核或采纳为任务" : $"未完成：{res.Summary}";
 
             if (proj is not null)
