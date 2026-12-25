@@ -139,6 +139,53 @@ public sealed class CodexRpcAdapter : IHarnessAdapter
         }
     }
 
+    public async Task<IReadOnlyList<string>> ListModelsAsync(string? executableOverride, CancellationToken ct = default)
+    {
+        var exe = DiscoverCodexExecutable(executableOverride);
+        if (exe is null) return [];
+        var psi = SafeProcessLauncher.CreateDirect(exe, ["app-server", "--listen", "stdio://"]);
+        using var proc = Process.Start(psi);
+        if (proc is null) return [];
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(8));
+            await SendJsonLineAsync(proc.StandardInput, new
+            {
+                id = 1,
+                method = "initialize",
+                @params = new { clientInfo = new { name = "synapse", title = "Synapse Console", version = "0.2.0" }, capabilities = new { experimentalApi = true } }
+            }, cts.Token);
+            while (!cts.IsCancellationRequested)
+            {
+                var line = await proc.StandardOutput.ReadLineAsync(cts.Token);
+                if (line is null) break;
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.Number) continue;
+                if (idEl.GetInt32() == 1 && root.TryGetProperty("result", out _))
+                {
+                    await SendJsonLineAsync(proc.StandardInput, new { method = "initialized" }, cts.Token);
+                    await SendJsonLineAsync(proc.StandardInput, new { id = 2, method = "model/list", @params = new { } }, cts.Token);
+                }
+                else if (idEl.GetInt32() == 2 && root.TryGetProperty("result", out var res) && res.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+                {
+                    var list = new List<string>();
+                    foreach (var m in data.EnumerateArray())
+                    {
+                        if (m.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String)
+                            list.Add(idProp.GetString()!);
+                    }
+                    return list;
+                }
+            }
+        }
+        catch { }
+        finally { SafeProcessLauncher.KillProcessTreeSafe(proc); }
+        return [];
+    }
+
     public async Task<(ProviderAccount? Account, IReadOnlyList<QuotaSnapshot> Quotas)> ReadQuotaSnapshotAsync(string? executableOverride, CancellationToken ct = default)
     {
         var exe = DiscoverCodexExecutable(executableOverride);
@@ -419,6 +466,8 @@ public sealed class CodexRpcAdapter : IHarnessAdapter
             {
                 threadId,
                 cwd = req.WorkspacePath,
+                model = req.ModelName,
+                effort = string.IsNullOrWhiteSpace(req.ReasoningEffort) || req.ReasoningEffort == "default" ? null : req.ReasoningEffort,
                 input = new[] { new { type = "text", text = req.Prompt } }
             }
         }, ct);

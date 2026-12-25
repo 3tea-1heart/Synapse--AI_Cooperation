@@ -22,7 +22,7 @@
                         <TextBlock Text="S" FontSize="15" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="Synapse · 突触" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    <TextBlock Text="v0.1" Style="{StaticResource MutedText}" Margin="8,2,16,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="v0.2" Style="{StaticResource MutedText}" Margin="8,2,16,0" VerticalAlignment="Center"/>
                     <Border x:Name="DemoBannerBadge" Background="#2E224A" BorderBrush="{StaticResource DemoBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,12,0" Visibility="Collapsed">
                         <TextBlock Text="DEMO 演示模式 · 含合成数据" FontSize="11" Foreground="#DDD6FE" FontWeight="SemiBold"/>
                     </Border>
@@ -61,6 +61,7 @@
                     </StackPanel>
 
                     <StackPanel>
+                        <Button x:Name="NavCockpit" Content="对话 · 工作台" Style="{StaticResource NavBtn}" Tag="cockpit" Click="Nav_Click" FontWeight="SemiBold" Foreground="#C7D2FE"/>
                         <Button x:Name="NavOverview" Content="总览 · 指挥台" Style="{StaticResource NavBtn}" Tag="overview" Click="Nav_Click"/>
                         <Button x:Name="NavProjects" Content="项目注册表" Style="{StaticResource NavBtn}" Tag="projects" Click="Nav_Click"/>
                         <Button x:Name="NavTasks" Content="任务面板" Style="{StaticResource NavBtn}" Tag="tasks" Click="Nav_Click"/>
@@ -76,8 +77,105 @@
             <Grid Grid.Column="1" Background="{StaticResource BgBase}">
               <Grid Margin="20,16">
 
+                <!-- PAGE 0: LIVE MULTI-HARNESS COCKPIT -->
+                <Grid x:Name="PageCockpit" Visibility="Visible">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Cockpit Header Controls -->
+                    <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="12,10" Margin="0,0,0,8">
+                        <WrapPanel VerticalAlignment="Center">
+                            <TextBlock Text="Harness" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="CmbCockpitAdapter" Width="195" Margin="0,0,12,0" SelectionChanged="CmbCockpitAdapter_SelectionChanged"/>
+                            <TextBlock Text="模型" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="CmbCockpitModel" Width="205" IsEditable="True" Margin="0,0,12,0" ToolTip="自动拉取真实模型列表；也可手动输入模型 ID"/>
+                            <TextBlock Text="推理" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="CmbCockpitEffort" Width="96" Margin="0,0,12,0">
+                                <ComboBoxItem Content="low" IsSelected="True"/>
+                                <ComboBoxItem Content="medium"/>
+                                <ComboBoxItem Content="high"/>
+                                <ComboBoxItem Content="default"/>
+                            </ComboBox>
+                            <TextBlock Text="沙箱" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="CmbCockpitSandbox" Width="108" Margin="0,0,12,0">
+                                <ComboBoxItem Content="只读检查" IsSelected="True"/>
+                                <ComboBoxItem Content="工作区写入"/>
+                            </ComboBox>
+                            <TextBlock Text="关联任务" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="CmbCockpitTask" Width="175" SelectionChanged="CmbCockpitTask_SelectionChanged"/>
+                        </WrapPanel>
+                    </Border>
+
+                    <!-- Pre-flight Status Strip (GPT-6.2-Sol recommendation #3) -->
+                    <Border Grid.Row="1" Background="#131926" BorderBrush="#26334D" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,10">
+                        <DockPanel>
+                            <Button x:Name="BtnOpenLoginTerminal" DockPanel.Dock="Right" Content="打开登录终端" Padding="10,4" Margin="8,0,0,0" Visibility="Collapsed" Click="BtnOpenLoginTerminal_Click"/>
+                            <TextBlock x:Name="TxtPreflightBar" Text="预检：请选择项目与 Harness" FontSize="12" Foreground="#BFDBFE" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Live Streaming Chat & Progress Transcript -->
+                    <Border Grid.Row="2" Background="#11151D" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                        <ScrollViewer x:Name="CockpitChatScroll" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="CockpitMessagesControl">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{Binding BubbleBg}" BorderBrush="{Binding BubbleBorder}" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="{Binding BubbleMargin}">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,4">
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" FontSize="11" Foreground="{StaticResource TextMuted}"/>
+                                                    <TextBlock Text="{Binding HeaderText}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding HeaderFg}"/>
+                                                </DockPanel>
+                                                <TextBox Text="{Binding Content, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Padding="0" Foreground="{StaticResource TextPrimary}" FontSize="13"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
+
+                    <!-- Two-way Feedback Action Bar -->
+                    <DockPanel Grid.Row="3" Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                            <Button Content="复制最新回复" Padding="9,4" Margin="0,0,6,0" Click="BtnCopyLastReply_Click"/>
+                            <Button Content="转交 #handoff 复核" Padding="9,4" Margin="0,0,6,0" Click="BtnHandoffLastReply_Click"/>
+                            <Button Content="采纳为后续任务" Padding="9,4" Margin="0,0,6,0" Click="BtnTaskFromLastReply_Click"/>
+                            <Button Content="记入决策知识库" Padding="9,4" Click="BtnSaveReplyToKnowledge_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="TxtCockpitRunStatus" Text="空闲 · 可直接发送任务或对话（无需打开原 Harness）" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <!-- Composer -->
+                    <Border Grid.Row="4" Style="{StaticResource CardBorder}" Padding="10">
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,6">
+                                <Button Content="评审当前项目" Padding="8,3" Margin="0,0,6,0" FontSize="11" Tag="请只读评审当前项目结构，给出 3 条最关键的改进建议（附理由）。" Click="BtnQuickPrompt_Click"/>
+                                <Button Content="检查潜在 Bug" Padding="8,3" Margin="0,0,6,0" FontSize="11" Tag="请快速检查本项目可能存在的并发、安全或异常处理隐患，列出位置与修复思路。" Click="BtnQuickPrompt_Click"/>
+                                <Button Content="任务进度反馈" Padding="8,3" Margin="0,0,6,0" FontSize="11" Tag="请以协作工程师视角汇报你对当前任务的看法、风险、需要其他 AI 协助的事项。" Click="BtnQuickPrompt_Click"/>
+                                <Button Content="向团队提建议" Padding="8,3" FontSize="11" Tag="请为 Synapse 下一步迭代提出 2–3 条具体可执行的任务提案。" Click="BtnQuickPrompt_Click"/>
+                            </WrapPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="TxtCockpitPrompt" Height="64" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" KeyDown="TxtCockpitPrompt_KeyDown" Margin="0,0,10,0"/>
+                                <Button x:Name="BtnCockpitSend" Grid.Column="1" Content="发送并执行" Style="{StaticResource PrimaryBtn}" Width="108" Height="64" Margin="0,0,8,0" Click="BtnCockpitSend_Click"/>
+                                <Button x:Name="BtnCockpitCancel" Grid.Column="2" Content="取消" Style="{StaticResource DangerBtn}" Width="68" Height="64" IsEnabled="False" Click="BtnCockpitCancel_Click"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
                 <!-- PAGE 1: OVERVIEW -->
-                <ScrollViewer x:Name="PageOverview" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBase}">
+                <ScrollViewer x:Name="PageOverview" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBase}">
                     <StackPanel>
                         <TextBlock Text="总览 · 指挥台" Style="{StaticResource SectionTitle}"/>
                         <!-- KPI Row -->
@@ -370,7 +468,13 @@
 
                         <Border Style="{StaticResource CardBorder}">
                             <StackPanel>
-                                <TextBlock Text="适配器实测矩阵" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <DockPanel Margin="0,0,0,8">
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                        <Button Content="登录 WorkBuddy (codebuddy)" Padding="8,4" Margin="0,0,6,0" Tag="codebuddy" Click="BtnLoginSpecific_Click"/>
+                                        <Button Content="登录 TRAE (traecli)" Padding="8,4" Tag="traecli" Click="BtnLoginSpecific_Click"/>
+                                    </StackPanel>
+                                    <TextBlock Text="适配器实测矩阵" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
                                 <ListView x:Name="AdaptersList" Height="280">
                                     <ListView.View>
                                         <GridView>

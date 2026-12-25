@@ -16,6 +16,10 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
     private readonly string[] _pathNames;
     private readonly string[] _acpArgs;
     private readonly string _installHint;
+    private readonly string[] _defaultModels;
+    private readonly string? _loginCommand;
+    private readonly bool _modelViaFlag;
+    private readonly bool _modelViaConfig;
 
     public AcpGenericAdapter(
         string adapterId,
@@ -24,7 +28,11 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
         string[] candidatePaths,
         string[] pathNames,
         string[] acpArgs,
-        string installHint)
+        string installHint,
+        string[]? defaultModels = null,
+        string? loginCommand = null,
+        bool modelViaFlag = false,
+        bool modelViaConfig = false)
     {
         AdapterId = adapterId;
         DisplayName = displayName;
@@ -33,7 +41,16 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
         _pathNames = pathNames;
         _acpArgs = acpArgs;
         _installHint = installHint;
+        _defaultModels = defaultModels ?? [];
+        _loginCommand = loginCommand;
+        _modelViaFlag = modelViaFlag;
+        _modelViaConfig = modelViaConfig;
     }
+
+    public string? LoginCommand => _loginCommand;
+
+    public Task<IReadOnlyList<string>> ListModelsAsync(string? executableOverride, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<string>>(_defaultModels);
 
     public static AcpGenericAdapter CreateDsh() => new(
         adapterId: "dsh-acp",
@@ -42,25 +59,32 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
         candidatePaths: [@"E:\deepseek\resources\runtime\cli\bin\dsh.cmd"],
         pathNames: ["dsh.cmd", "dsh.exe"],
         acpArgs: ["--profile", "acp"],
-        installHint: "请确认已安装 DeepSeek Harness 并指定 resources\\runtime\\cli\\bin\\dsh.cmd");
+        installHint: "请确认已安装 DeepSeek Harness 并指定 resources\\runtime\\cli\\bin\\dsh.cmd",
+        defaultModels: ["default"]);
 
     public static AcpGenericAdapter CreateWorkBuddyCode() => new(
         adapterId: "workbuddy-acp",
         displayName: "WorkBuddy Code (ACP)",
         harnessId: "workbuddy",
-        candidatePaths: [],
+        candidatePaths: [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "codebuddy.cmd")],
         pathNames: ["codebuddy.cmd", "codebuddy.exe", "codebuddy-acp-server.exe"],
         acpArgs: ["--acp"],
-        installHint: "本机 WorkBuddy 桌面包内 CLI 无法独立运行；如需自动化请用户授权安装官方 @tencent-ai/codebuddy-code 并登录。");
+        installHint: "请在终端运行 codebuddy 完成一次账号登录（支持微信/Google/GitHub/iOA）。",
+        defaultModels: ["kimi-k3", "kimi-k2.8-preview", "kimi-k2.6", "deepseek-v4.1-flash", "hy4", "hy3", "fast-model", "default-model"],
+        loginCommand: "codebuddy",
+        modelViaFlag: true);
 
     public static AcpGenericAdapter CreateTraeCli() => new(
         adapterId: "trae-acp",
         displayName: "TRAE CLI (ACP)",
         harnessId: "trae",
-        candidatePaths: [],
+        candidatePaths: [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "TraeCLI", "bin", "traecli.cmd")],
         pathNames: ["traecli.exe", "traecli.cmd"],
         acpArgs: ["acp", "serve"],
-        installHint: "本机已安装 TRAE CN 桌面 IDE（仅启动/MCP 能力）；如需主动下发任务，请安装官方 traecli 并验证账号权益。");
+        installHint: "请在终端运行 traecli 完成一次 TRAE 账号登录。",
+        defaultModels: ["DeepSeek-V4.1-Flash-1214", "deepseek-v4.1-flash", "default"],
+        loginCommand: "traecli",
+        modelViaConfig: true);
 
     public static AcpGenericAdapter CreateAntigravityCli() => new(
         adapterId: "antigravity-acp",
@@ -140,7 +164,14 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
 
                     if (TryParseInitializeResponse(line, out var protoVer, out var agentName, out var agentVer, out var caps))
                     {
+                        // For harnesses requiring explicit login (codebuddy / traecli), run quick read-only auth check without sending any prompt
+                        var authMissing = await CheckAuthRequiredAsync(exe, cts.Token);
                         var ev = $"ACP initialize 成功; protocolVersion={protoVer}; agent={agentName} {agentVer}";
+                        if (authMissing is not null)
+                        {
+                            return new AdapterDiscovery(AdapterId, DisplayName, Protocol, exe, agentVer,
+                                ConnectionState.InstalledNotLoggedIn, caps, ev, authMissing, now);
+                        }
                         return new AdapterDiscovery(AdapterId, DisplayName, Protocol, exe, agentVer,
                             ConnectionState.Connected, caps, ev, null, now);
                     }
@@ -160,6 +191,76 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                 ConnectionState.Disconnected, AdapterCapabilities.Discover,
                 "握手异常", PathSecurity.RedactSecrets(ex.Message), now);
         }
+    }
+
+    private async Task<string?> CheckAuthRequiredAsync(string exe, CancellationToken ct)
+    {
+        if (HarnessId == "trae")
+        {
+            try
+            {
+                var isCmd = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase);
+                var psi = isCmd
+                    ? SafeProcessLauncher.CreateTrustedCmdScript(exe, ["login", "status"])
+                    : SafeProcessLauncher.CreateDirect(exe, ["login", "status"]);
+                using var p = Process.Start(psi);
+                if (p is null) return null;
+                var stdout = await p.StandardOutput.ReadToEndAsync(ct);
+                var stderr = await p.StandardError.ReadToEndAsync(ct);
+                p.WaitForExit(5000);
+                if (p.ExitCode != 0 && (stderr.Contains("没有本地", StringComparison.Ordinal) || stdout.Contains("not logged", StringComparison.OrdinalIgnoreCase) || stderr.Contains("login", StringComparison.OrdinalIgnoreCase)))
+                    return "CLI 已安装且 ACP 握手成功，但尚未登录；请点击“打开登录终端”运行 traecli 完成登录。";
+            }
+            catch { }
+            return null;
+        }
+        if (HarnessId == "workbuddy")
+        {
+            try
+            {
+                var isCmd = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase);
+                var psi = isCmd
+                    ? SafeProcessLauncher.CreateTrustedCmdScript(exe, ["--acp"])
+                    : SafeProcessLauncher.CreateDirect(exe, ["--acp"]);
+                using var p = Process.Start(psi);
+                if (p is null) return null;
+                try
+                {
+                    await p.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+                    {
+                        jsonrpc = "2.0", id = 1, method = "initialize",
+                        @params = new { protocolVersion = 1, clientCapabilities = new { fs = new { readTextFile = false, writeTextFile = false }, terminal = false }, clientInfo = new { name = "synapse-authcheck", version = "0.2.0" } }
+                    }).AsMemory(), ct);
+                    await p.StandardInput.FlushAsync(ct);
+                    using var ac = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    ac.CancelAfter(TimeSpan.FromSeconds(5));
+                    while (!ac.IsCancellationRequested)
+                    {
+                        var ln = await p.StandardOutput.ReadLineAsync(ac.Token);
+                        if (ln is null) break;
+                        using var d = JsonDocument.Parse(ln);
+                        if (d.RootElement.TryGetProperty("id", out var idEl) && idEl.GetInt32() == 1)
+                        {
+                            await p.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+                            {
+                                jsonrpc = "2.0", id = 2, method = "session/new",
+                                @params = new { cwd = Environment.CurrentDirectory, mcpServers = Array.Empty<object>() }
+                            }).AsMemory(), ac.Token);
+                            await p.StandardInput.FlushAsync(ac.Token);
+                        }
+                        else if (d.RootElement.TryGetProperty("id", out var id2) && id2.GetInt32() == 2)
+                        {
+                            if (ln.Contains("Authentication required", StringComparison.OrdinalIgnoreCase) || ln.Contains("\"category\":\"auth\"", StringComparison.OrdinalIgnoreCase))
+                                return "CLI 已安装且 ACP 握手成功，但尚未登录；请点击“打开登录终端”运行 codebuddy 完成登录。";
+                            return null;
+                        }
+                    }
+                }
+                finally { SafeProcessLauncher.KillProcessTreeSafe(p); }
+            }
+            catch { }
+        }
+        return null;
     }
 
     public static bool TryParseInitializeResponse(string line, out int protocolVersion, out string agentName, out string? agentVersion, out AdapterCapabilities caps)
@@ -232,10 +333,17 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
 
     private async Task<AdapterRunResult> RunAcpPromptAsync(string exe, AdapterTaskRequest request, Func<EventEnvelope, Task> onEvent, CancellationToken ct)
     {
+        var launchArgs = new List<string>(_acpArgs);
+        if (!string.IsNullOrWhiteSpace(request.ModelName) && request.ModelName != "default" && IsSafeModelSlug(request.ModelName))
+        {
+            if (_modelViaFlag) { launchArgs.Add("--model"); launchArgs.Add(request.ModelName); }
+            else if (_modelViaConfig) { launchArgs.Add("-c"); launchArgs.Add($"model=\"{request.ModelName}\""); }
+        }
+
         var isCmd = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
         var psi = isCmd
-            ? SafeProcessLauncher.CreateTrustedCmdScript(exe, _acpArgs, request.WorkspacePath)
-            : SafeProcessLauncher.CreateDirect(exe, _acpArgs, request.WorkspacePath);
+            ? SafeProcessLauncher.CreateTrustedCmdScript(exe, launchArgs, request.WorkspacePath)
+            : SafeProcessLauncher.CreateDirect(exe, launchArgs, request.WorkspacePath);
         using var proc = Process.Start(psi);
         if (proc is null) return new AdapterRunResult(false, null, null, "无法启动 ACP 进程", "spawn_failed");
 
@@ -309,10 +417,22 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                     }
                     if (method == "session/update")
                     {
-                        await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
-                            request.ProjectId, request.AgentId, sessionId, request.RunId, request.TaskId,
-                            DateTimeOffset.UtcNow, 0, EventKind.MessageDelta, line, "收到 ACP 更新流", AdapterId));
+                        var delta = ExtractAcpUpdateText(root);
+                        if (!string.IsNullOrEmpty(delta))
+                        {
+                            await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
+                                request.ProjectId, request.AgentId, sessionId, request.RunId, request.TaskId,
+                                DateTimeOffset.UtcNow, 0, EventKind.MessageDelta, line, delta, AdapterId));
+                        }
                     }
+                }
+                else if (root.TryGetProperty("error", out var errObj))
+                {
+                    var msg = errObj.TryGetProperty("message", out var em) ? em.GetString() ?? line : line;
+                    await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
+                        request.ProjectId, request.AgentId, sessionId, request.RunId, request.TaskId,
+                        DateTimeOffset.UtcNow, 0, EventKind.Failure, line, msg, AdapterId));
+                    return new AdapterRunResult(false, null, sessionId, msg, "acp_error");
                 }
             }
             return new AdapterRunResult(false, proc.HasExited ? proc.ExitCode : null, sessionId, "ACP 流意外结束", "stream_closed");
@@ -326,4 +446,24 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
             SafeProcessLauncher.KillProcessTreeSafe(proc);
         }
     }
+
+    private static string ExtractAcpUpdateText(JsonElement root)
+    {
+        if (!root.TryGetProperty("params", out var p) || p.ValueKind != JsonValueKind.Object) return "";
+        if (p.TryGetProperty("update", out var u) && u.ValueKind == JsonValueKind.Object)
+        {
+            if (u.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.Object && c.TryGetProperty("text", out var ct) && ct.ValueKind == JsonValueKind.String)
+                return ct.GetString() ?? "";
+            if (u.TryGetProperty("text", out var ut) && ut.ValueKind == JsonValueKind.String)
+                return ut.GetString() ?? "";
+            if (u.TryGetProperty("title", out var ttl) && ttl.ValueKind == JsonValueKind.String)
+                return $"[工具] {ttl.GetString()}";
+        }
+        if (p.TryGetProperty("delta", out var d) && d.ValueKind == JsonValueKind.String)
+            return d.GetString() ?? "";
+        return "";
+    }
+
+    private static bool IsSafeModelSlug(string slug) =>
+        slug.Length <= 80 && slug.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or '_' or '-' or '/');
 }

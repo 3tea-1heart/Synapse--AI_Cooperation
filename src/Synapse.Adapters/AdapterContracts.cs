@@ -14,6 +14,7 @@ public interface IHarnessAdapter
 
     Task<AdapterDiscovery> ProbeAsync(string? executableOverride, CancellationToken ct = default);
     Task<(ProviderAccount? Account, IReadOnlyList<QuotaSnapshot> Quotas)> ReadQuotaSnapshotAsync(string? executableOverride, CancellationToken ct = default);
+    Task<IReadOnlyList<string>> ListModelsAsync(string? executableOverride, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<string>>([]);
     Task<AdapterRunResult> RunTaskAsync(AdapterTaskRequest request, Func<EventEnvelope, Task> onEvent, CancellationToken ct = default);
 }
 
@@ -27,7 +28,8 @@ public sealed record AdapterTaskRequest(
     string? ExecutableOverride,
     string? SessionId = null,
     string? ModelName = null,
-    bool ReadOnlySandbox = true);
+    bool ReadOnlySandbox = true,
+    string? ReasoningEffort = null);
 
 public sealed record AdapterRunResult(
     bool Succeeded,
