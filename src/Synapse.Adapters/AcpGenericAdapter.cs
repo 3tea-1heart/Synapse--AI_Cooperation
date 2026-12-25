@@ -553,12 +553,25 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
         if (!root.TryGetProperty("params", out var p) || p.ValueKind != JsonValueKind.Object) return "";
         if (p.TryGetProperty("update", out var u) && u.ValueKind == JsonValueKind.Object)
         {
+            var updateKind = u.TryGetProperty("sessionUpdate", out var sk) ? sk.GetString() ?? "" : "";
+            // Never display or persist private thinking chains (agent_thought_chunk)!
+            if (updateKind.Contains("thought", StringComparison.OrdinalIgnoreCase))
+                return "";
+            if (updateKind == "agent_message_chunk")
+            {
+                if (u.TryGetProperty("content", out var mc) && mc.ValueKind == JsonValueKind.Object && mc.TryGetProperty("text", out var mct) && mct.ValueKind == JsonValueKind.String)
+                    return mct.GetString() ?? "";
+                return "";
+            }
+            if (updateKind is "tool_call" or "tool_call_update")
+            {
+                if (u.TryGetProperty("title", out var ttl) && ttl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ttl.GetString()))
+                    return $"\n[工具] {ttl.GetString()}\n";
+                return "";
+            }
             if (u.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.Object && c.TryGetProperty("text", out var ct) && ct.ValueKind == JsonValueKind.String)
                 return ct.GetString() ?? "";
-            if (u.TryGetProperty("text", out var ut) && ut.ValueKind == JsonValueKind.String)
-                return ut.GetString() ?? "";
-            if (u.TryGetProperty("title", out var ttl) && ttl.ValueKind == JsonValueKind.String)
-                return $"[工具] {ttl.GetString()}";
+            return "";
         }
         if (p.TryGetProperty("delta", out var d) && d.ValueKind == JsonValueKind.String)
             return d.GetString() ?? "";
