@@ -49,8 +49,89 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
 
     public string? LoginCommand => _loginCommand;
 
-    public Task<IReadOnlyList<string>> ListModelsAsync(string? executableOverride, CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<string>>(_defaultModels);
+    public async Task<IReadOnlyList<string>> ListModelsAsync(string? executableOverride, CancellationToken ct = default)
+    {
+        if (HarnessId is "workbuddy" or "trae")
+        {
+            var exe = DiscoverExecutable(executableOverride);
+            if (exe is not null)
+            {
+                try
+                {
+                    var isCmd = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase);
+                    var psi = isCmd ? SafeProcessLauncher.CreateTrustedCmdScript(exe, _acpArgs) : SafeProcessLauncher.CreateDirect(exe, _acpArgs);
+                    using var p = Process.Start(psi);
+                    if (p is not null)
+                    {
+                        try
+                        {
+                            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            cts.CancelAfter(TimeSpan.FromSeconds(10));
+                            await p.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+                            {
+                                jsonrpc = "2.0", id = 1, method = "initialize",
+                                @params = new { protocolVersion = 1, clientCapabilities = new { fs = new { readTextFile = false, writeTextFile = false }, terminal = false }, clientInfo = new { name = "synapse", version = "0.2.0" } }
+                            }).AsMemory(), cts.Token);
+                            await p.StandardInput.FlushAsync(cts.Token);
+                            while (!cts.IsCancellationRequested)
+                            {
+                                var ln = await p.StandardOutput.ReadLineAsync(cts.Token);
+                                if (ln is null) break;
+                                using var doc = JsonDocument.Parse(ln);
+                                var root = doc.RootElement;
+                                if (root.TryGetProperty("id", out var idEl) && idEl.GetInt32() == 1)
+                                {
+                                    await p.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+                                    {
+                                        jsonrpc = "2.0", id = 2, method = "session/new",
+                                        @params = new { cwd = Environment.CurrentDirectory, mcpServers = Array.Empty<object>() }
+                                    }).AsMemory(), cts.Token);
+                                    await p.StandardInput.FlushAsync(cts.Token);
+                                }
+                                else if (root.TryGetProperty("id", out var id2) && id2.GetInt32() == 2)
+                                {
+                                    var list = ExtractModelsFromSessionNew(root);
+                                    if (list.Count > 0) return list;
+                                    break;
+                                }
+                            }
+                        }
+                        finally { SafeProcessLauncher.KillProcessTreeSafe(p); }
+                    }
+                }
+                catch { }
+            }
+        }
+        return _defaultModels;
+    }
+
+    private static List<string> ExtractModelsFromSessionNew(JsonElement root)
+    {
+        var list = new List<string>();
+        if (!root.TryGetProperty("result", out var res) || res.ValueKind != JsonValueKind.Object) return list;
+        // WorkBuddy/CodeBuddy shape: result.models.availableModels[].modelId
+        if (res.TryGetProperty("models", out var mObj) && mObj.TryGetProperty("availableModels", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var m in arr.EnumerateArray())
+                if (m.TryGetProperty("modelId", out var mid) && mid.ValueKind == JsonValueKind.String)
+                    list.Add(mid.GetString()!);
+        }
+        // TRAE CLI shape: result.configOptions[id="model"].options[].value
+        if (list.Count == 0 && res.TryGetProperty("configOptions", out var co) && co.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var opt in co.EnumerateArray())
+            {
+                if (opt.TryGetProperty("id", out var id) && id.GetString() == "model"
+                    && opt.TryGetProperty("options", out var opts) && opts.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var o in opts.EnumerateArray())
+                        if (o.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String)
+                            list.Add(v.GetString()!);
+                }
+            }
+        }
+        return list;
+    }
 
     public static AcpGenericAdapter CreateDsh() => new(
         adapterId: "dsh-acp",
@@ -69,8 +150,8 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
         candidatePaths: [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "codebuddy.cmd")],
         pathNames: ["codebuddy.cmd", "codebuddy.exe", "codebuddy-acp-server.exe"],
         acpArgs: ["--acp"],
-        installHint: "请在终端运行 codebuddy 完成一次账号登录（支持微信/Google/GitHub/iOA）。",
-        defaultModels: ["kimi-k3", "kimi-k2.8-preview", "kimi-k2.6", "deepseek-v4.1-flash", "hy4", "hy3", "fast-model", "default-model"],
+        installHint: "请在终端运行 codebuddy 并输入 /login 完成登录（支持微信/Google/GitHub/iOA）。",
+        defaultModels: ["kimi-k3.2-flash", "hy4.1-flash", "deepseek-v4.1-flash", "hy4std", "minimax-m4", "qwen4-max", "glm-5.4"],
         loginCommand: "codebuddy",
         modelViaFlag: true);
 
@@ -388,6 +469,18 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                         await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
                             request.ProjectId, request.AgentId, sessionId, request.RunId, request.TaskId,
                             DateTimeOffset.UtcNow, 0, EventKind.Started, line, $"ACP 会话已创建: {sessionId}", AdapterId));
+                        // For TRAE CLI, explicitly set selected model via ACP config option when specified
+                        if (HarnessId == "trae" && !string.IsNullOrWhiteSpace(request.ModelName) && request.ModelName != "default" && IsSafeModelSlug(request.ModelName))
+                        {
+                            await proc.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+                            {
+                                jsonrpc = "2.0",
+                                id = 25,
+                                method = "session/set_config_option",
+                                @params = new { sessionId, configId = "model", value = request.ModelName }
+                            }).AsMemory(), ct);
+                            await proc.StandardInput.FlushAsync(ct);
+                        }
                         await proc.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
                         {
                             jsonrpc = "2.0",
@@ -404,6 +497,14 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                             DateTimeOffset.UtcNow, 0, EventKind.Finished, line, "ACP prompt 完成", AdapterId));
                         return new AdapterRunResult(true, 0, sessionId, "ACP prompt 完成", null);
                     }
+                }
+                else if (root.TryGetProperty("id", out var errIdEl) && errIdEl.ValueKind == JsonValueKind.Number && root.TryGetProperty("error", out var idErrObj))
+                {
+                    var msg = ExtractAcpErrorMessage(idErrObj, line);
+                    await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
+                        request.ProjectId, request.AgentId, sessionId, request.RunId, request.TaskId,
+                        DateTimeOffset.UtcNow, 0, EventKind.Failure, line, msg, AdapterId));
+                    return new AdapterRunResult(false, null, sessionId, msg, "acp_error");
                 }
                 else if (root.TryGetProperty("method", out var mEl))
                 {
@@ -428,7 +529,7 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                 }
                 else if (root.TryGetProperty("error", out var errObj))
                 {
-                    var msg = errObj.TryGetProperty("message", out var em) ? em.GetString() ?? line : line;
+                    var msg = ExtractAcpErrorMessage(errObj, line);
                     await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
                         request.ProjectId, request.AgentId, sessionId, request.RunId, request.TaskId,
                         DateTimeOffset.UtcNow, 0, EventKind.Failure, line, msg, AdapterId));
@@ -466,4 +567,16 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
 
     private static bool IsSafeModelSlug(string slug) =>
         slug.Length <= 80 && slug.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or '_' or '-' or '/');
+
+    private static string ExtractAcpErrorMessage(JsonElement errObj, string fallback)
+    {
+        if (errObj.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+        {
+            if (data.TryGetProperty("message", out var dm) && dm.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(dm.GetString()))
+                return dm.GetString()!;
+        }
+        if (errObj.TryGetProperty("message", out var em) && em.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(em.GetString()))
+            return em.GetString()!;
+        return fallback;
+    }
 }

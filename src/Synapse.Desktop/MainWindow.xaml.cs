@@ -123,7 +123,7 @@ public partial class MainWindow : Window
         var preferred = adapter.AdapterId switch
         {
             "codex-rpc" => "gpt-6.2-sol",
-            "workbuddy-acp" => "kimi-k3",
+            "workbuddy-acp" => "kimi-k3.2-flash",
             "trae-acp" => "DeepSeek-V4.1-Flash-1214",
             _ => models.FirstOrDefault() ?? "default"
         };
@@ -373,21 +373,33 @@ public partial class MainWindow : Window
     private void BtnOpenLoginTerminal_Click(object sender, RoutedEventArgs e)
     {
         if (CmbCockpitAdapter.SelectedItem is AcpGenericAdapter acp && !string.IsNullOrWhiteSpace(acp.LoginCommand))
-            LaunchLoginTerminal(acp.LoginCommand);
+            LaunchLoginTerminal(acp);
     }
 
     private void BtnLoginSpecific_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button b && b.Tag is string cmd) LaunchLoginTerminal(cmd);
+        if (sender is Button b && b.Tag is string cmd)
+        {
+            var adapterId = cmd == "codebuddy" ? "workbuddy-acp" : "trae-acp";
+            if (_registry.Get(adapterId) is AcpGenericAdapter acp)
+                LaunchLoginTerminal(acp);
+        }
     }
 
-    private static void LaunchLoginTerminal(string command)
+    private void LaunchLoginTerminal(AcpGenericAdapter acp)
     {
-        if (command is not ("codebuddy" or "traecli")) return;
+        _service.Settings.AdapterPathOverrides.TryGetValue(acp.AdapterId, out var ov);
+        var fullPath = acp.DiscoverExecutable(ov);
+        if (string.IsNullOrEmpty(fullPath))
+        {
+            MessageBox.Show($"未找到 {acp.DisplayName} 可执行文件，请先确认安装路径。", "无法打开登录终端");
+            return;
+        }
+        var cmdDisplay = acp.HarnessId == "workbuddy" ? "codebuddy（进入后输入 /login 完成登录）" : "traecli";
         var psi = new ProcessStartInfo("powershell.exe")
         {
             UseShellExecute = true,
-            Arguments = $"-NoExit -Command \"Write-Host '请在下方完成 {command} 登录，完成后关闭窗口并回到 Synapse 点击探测适配器。' -ForegroundColor Cyan; {command}\""
+            Arguments = $"-NoExit -Command \"Write-Host '请在下方完成 {cmdDisplay} 登录，完成后关闭窗口并回到 Synapse 点击探测适配器。' -ForegroundColor Cyan; & '{fullPath.Replace("'", "''")}'\""
         };
         Process.Start(psi);
     }
