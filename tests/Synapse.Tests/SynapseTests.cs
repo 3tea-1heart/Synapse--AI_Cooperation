@@ -299,6 +299,23 @@ public sealed class SynapseTests : IDisposable
     }
 
     [Fact]
+    public void FeedbackExtractor_ExtractsKindsAndTranslatesChannels()
+    {
+        var sample = """
+            【建议】把 8 个导航页收敛为 4 个核心视图
+            【风险】需要警惕令牌失效但 session/new 仍返回成功
+            【需协作】请 Codex 复核适配器契约测试
+            """;
+        var items = FeedbackExtractor.Extract("r1", sample);
+        Assert.Equal(3, items.Count);
+        Assert.Equal(FeedbackKind.Suggestion, items[0].Kind);
+        Assert.Equal(FeedbackKind.Risk, items[1].Kind);
+        Assert.Equal(FeedbackKind.Collaboration, items[2].Kind);
+        Assert.Equal(items[0].IdempotencyKey, FeedbackExtractor.Extract("r1", sample)[0].IdempotencyKey);
+        Assert.Contains("WorkBuddy", FeedbackExtractor.TranslateChannelToHumanZh("review", "agent-workbuddy"));
+    }
+
+    [Fact]
     public async Task LiveAdapters_WrongPathReturnsNotInstalled_AndCodexDshProbeSafely()
     {
         var codex = new CodexRpcAdapter();

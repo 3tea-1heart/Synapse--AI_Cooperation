@@ -1,340 +1,449 @@
 <Window x:Class="Synapse.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Synapse · 突触 — 多 Harness 本地 AI 研发控制台"
+        xmlns:local="clr-namespace:Synapse.Desktop"
+        Title="Synapse · 突触 — AI 研发协作工作台"
         Background="{StaticResource BgBase}"
         Foreground="{StaticResource TextPrimary}"
         FontFamily="Microsoft YaHei UI, Segoe UI"
-        Height="820" Width="1360" MinHeight="640" MinWidth="1040"
+        Height="860" Width="1420" MinHeight="680" MinWidth="1120"
         WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <DataTemplate x:Key="KanbanCardTpl">
+            <Border Background="#1B212D" BorderBrush="#2D374A" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,4">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding OwnerShort}" FontSize="10" Foreground="#93C5FD"/>
+                        <TextBlock Text="{Binding StateZh}" FontSize="10" Foreground="{StaticResource TextMuted}"/>
+                    </DockPanel>
+                    <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <TextBlock Text="{Binding Reason}" Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
+                    <WrapPanel>
+                        <Button Content="隔离工作区" Tag="{Binding TaskId}" Padding="6,2" FontSize="10" Margin="0,0,5,3" Click="BtnCardWorkspace_Click"/>
+                        <Button Content="去对话" Tag="{Binding TaskId}" Padding="6,2" FontSize="10" Margin="0,0,5,3" Click="BtnCardOpenInWorkspace_Click"/>
+                        <Button Content="✓ 验收" Tag="{Binding TaskId}" Padding="6,2" FontSize="10" Margin="0,0,0,3" Click="BtnCardAccept_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
     <Grid Background="{StaticResource BgBase}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="54"/>
+            <RowDefinition Height="56"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="28"/>
+            <RowDefinition Height="26"/>
         </Grid.RowDefinitions>
 
-        <!-- Top Command Bar -->
-        <Border Grid.Row="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,0,0,1" Padding="16,0">
+        <!-- TOP BAR: Project + Live Health Pills + Emergency Controls -->
+        <Border Grid.Row="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,0,0,1" Padding="14,0">
             <DockPanel LastChildFill="True">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" DockPanel.Dock="Left">
-                    <Border Width="28" Height="28" CornerRadius="7" Background="{StaticResource Accent}" Margin="0,0,10,0">
-                        <TextBlock Text="S" FontSize="15" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource Accent}" Margin="0,0,10,0">
+                        <TextBlock Text="S" FontSize="16" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
-                    <TextBlock Text="Synapse · 突触" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    <TextBlock Text="v0.2" Style="{StaticResource MutedText}" Margin="8,2,16,0" VerticalAlignment="Center"/>
-                    <Border x:Name="DemoBannerBadge" Background="#2E224A" BorderBrush="{StaticResource DemoBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,12,0" Visibility="Collapsed">
-                        <TextBlock Text="DEMO 演示模式 · 含合成数据" FontSize="11" Foreground="#DDD6FE" FontWeight="SemiBold"/>
+                    <TextBlock Text="Synapse" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <TextBlock Text="v0.3" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="6,3,14,0" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="ProjectSelector" Width="210" Margin="0,0,12,0" SelectionChanged="ProjectSelector_SelectionChanged" ToolTip="切换当前项目"/>
+                    <Button Content="+ 新建/注册项目" Padding="10,4" Margin="0,0,12,0" Click="BtnQuickAddProject_Click"/>
+                    <Border x:Name="DemoBannerBadge" Background="#2E224A" BorderBrush="{StaticResource DemoBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,8,0" Visibility="Collapsed">
+                        <TextBlock Text="DEMO 演示" FontSize="11" Foreground="#DDD6FE" FontWeight="SemiBold"/>
                     </Border>
-                    <Border x:Name="EmergencyBadge" Background="#451A1E" BorderBrush="{StaticResource DangerBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,12,0" Visibility="Collapsed">
-                        <TextBlock Text="急停已激活" FontSize="11" Foreground="#FCA5A5" FontWeight="Bold"/>
+                    <Border x:Name="EmergencyBadge" Background="#451A1E" BorderBrush="{StaticResource DangerBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Visibility="Collapsed">
+                        <TextBlock Text="急停中" FontSize="11" Foreground="#FCA5A5" FontWeight="Bold"/>
                     </Border>
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" DockPanel.Dock="Right">
-                    <TextBlock Text="当前项目" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <ComboBox x:Name="ProjectSelector" Width="210" Margin="0,0,10,0" SelectionChanged="ProjectSelector_SelectionChanged"/>
-                    <Button x:Name="BtnProbeAll" Content="探测适配器 &amp; 刷新额度" Margin="0,0,8,0" Click="BtnProbeAll_Click"/>
-                    <Button x:Name="BtnTogglePause" Content="暂停派单" Margin="0,0,8,0" Click="BtnTogglePause_Click"/>
-                    <Button x:Name="BtnEmergencyStop" Content="急停" Style="{StaticResource DangerBtn}" Click="BtnEmergencyStop_Click"/>
+                    <ItemsControl x:Name="TopHealthPills" Margin="0,0,12,0" VerticalAlignment="Center">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#1A202D" BorderBrush="#2C364A" BorderThickness="1" CornerRadius="12" Padding="9,3" Margin="0,0,6,0" ToolTip="{Binding Tooltip}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="7" Height="7" Fill="{Binding DotBrush}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding Label}" FontSize="11" Foreground="#DCE4F0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button x:Name="BtnProbeAll" Content="刷新状态" Padding="10,5" Margin="0,0,6,0" Click="BtnProbeAll_Click"/>
+                    <Button x:Name="BtnTogglePause" Content="暂停" Padding="10,5" Margin="0,0,6,0" Click="BtnTogglePause_Click"/>
+                    <Button x:Name="BtnEmergencyStop" Content="急停" Style="{StaticResource DangerBtn}" Padding="10,5" Click="BtnEmergencyStop_Click"/>
                 </StackPanel>
 
-                <TextBlock x:Name="TopStatusHint" Text="" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="10,0"/>
+                <TextBlock x:Name="TopStatusHint" Text="" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
         </Border>
 
-        <!-- Main Body -->
+        <!-- MAIN BODY -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="196"/>
+                <ColumnDefinition Width="124"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Left Nav Rail -->
-            <Border Grid.Column="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,0,1,0" Padding="10,12">
+            <!-- SLIM 4-TAB NAVIGATION RAIL -->
+            <Border Grid.Column="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,0,1,0" Padding="8,14">
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Bottom" Margin="4,10,4,0">
+                    <StackPanel DockPanel.Dock="Bottom" Margin="2,8,2,0">
                         <Border BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
-                            <CheckBox x:Name="ChkDemoMode" Content="启用独立 Demo 模式" Foreground="{StaticResource TextMuted}" Checked="ChkDemoMode_Changed" Unchecked="ChkDemoMode_Changed"/>
+                            <CheckBox x:Name="ChkDemoMode" Content="Demo 模式" FontSize="11" Checked="ChkDemoMode_Changed" Unchecked="ChkDemoMode_Changed"/>
                         </Border>
-                        <TextBlock Text="本地优先 · 无遥测 · 零私密抓取" FontSize="11" Foreground="#69758A" Margin="0,8,0,0"/>
+                        <TextBlock Text="本地优先" FontSize="10" Foreground="#5A667C" Margin="2,6,0,0"/>
                     </StackPanel>
 
                     <StackPanel>
-                        <Button x:Name="NavCockpit" Content="对话 · 工作台" Style="{StaticResource NavBtn}" Tag="cockpit" Click="Nav_Click" FontWeight="SemiBold" Foreground="#C7D2FE"/>
-                        <Button x:Name="NavOverview" Content="总览 · 指挥台" Style="{StaticResource NavBtn}" Tag="overview" Click="Nav_Click"/>
-                        <Button x:Name="NavProjects" Content="项目注册表" Style="{StaticResource NavBtn}" Tag="projects" Click="Nav_Click"/>
-                        <Button x:Name="NavTasks" Content="任务面板" Style="{StaticResource NavBtn}" Tag="tasks" Click="Nav_Click"/>
-                        <Button x:Name="NavComms" Content="通信讨论区" Style="{StaticResource NavBtn}" Tag="comms" Click="Nav_Click"/>
-                        <Button x:Name="NavDecisions" Content="验收与决策中心" Style="{StaticResource NavBtn}" Tag="decisions" Click="Nav_Click"/>
-                        <Button x:Name="NavLogs" Content="日志与知识记忆" Style="{StaticResource NavBtn}" Tag="logs" Click="Nav_Click"/>
-                        <Button x:Name="NavSettings" Content="设置与诊断" Style="{StaticResource NavBtn}" Tag="settings" Click="Nav_Click"/>
+                        <Button x:Name="NavWorkspace" Content="工作台" Style="{StaticResource NavBtn}" Tag="workspace" Click="Nav_Click" FontWeight="SemiBold" Foreground="#C7D2FE"/>
+                        <Button x:Name="NavBoard" Content="任务看板" Style="{StaticResource NavBtn}" Tag="board" Click="Nav_Click"/>
+                        <Button x:Name="NavFeed" Content="AI 动态" Style="{StaticResource NavBtn}" Tag="feed" Click="Nav_Click"/>
+                        <Button x:Name="NavSettings" Content="设置" Style="{StaticResource NavBtn}" Tag="settings" Click="Nav_Click"/>
                     </StackPanel>
                 </DockPanel>
             </Border>
 
-            <!-- Content Area -->
+            <!-- VIEW HOST -->
             <Grid Grid.Column="1" Background="{StaticResource BgBase}">
-              <Grid Margin="20,16">
 
-                <!-- PAGE 0: LIVE MULTI-HARNESS COCKPIT -->
-                <Grid x:Name="PageCockpit" Visibility="Visible">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
+                <!-- ═══════════════════════════════════════════════════ -->
+                <!-- VIEW 1: WORKSPACE (3-Column Intuitive Team Cockpit) -->
+                <!-- ═══════════════════════════════════════════════════ -->
+                <Grid x:Name="PageWorkspace" Visibility="Visible">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="236"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="292"/>
+                    </Grid.ColumnDefinitions>
 
-                    <!-- Cockpit Header Controls -->
-                    <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="12,10" Margin="0,0,0,8">
-                        <WrapPanel VerticalAlignment="Center">
-                            <TextBlock Text="Harness" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="CmbCockpitAdapter" Width="195" Margin="0,0,12,0" SelectionChanged="CmbCockpitAdapter_SelectionChanged"/>
-                            <TextBlock Text="模型" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="CmbCockpitModel" Width="205" IsEditable="True" Margin="0,0,12,0" ToolTip="自动拉取真实模型列表；也可手动输入模型 ID"/>
-                            <TextBlock Text="推理" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="CmbCockpitEffort" Width="96" Margin="0,0,12,0">
-                                <ComboBoxItem Content="low" IsSelected="True"/>
-                                <ComboBoxItem Content="medium"/>
-                                <ComboBoxItem Content="high"/>
-                                <ComboBoxItem Content="default"/>
-                            </ComboBox>
-                            <TextBlock Text="沙箱" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="CmbCockpitSandbox" Width="108" Margin="0,0,12,0">
-                                <ComboBoxItem Content="只读检查" IsSelected="True"/>
-                                <ComboBoxItem Content="工作区写入"/>
-                            </ComboBox>
-                            <TextBlock Text="关联任务" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="CmbCockpitTask" Width="175" SelectionChanged="CmbCockpitTask_SelectionChanged"/>
-                        </WrapPanel>
-                    </Border>
-
-                    <!-- Pre-flight Status Strip (GPT-6.2-Sol recommendation #3) -->
-                    <Border Grid.Row="1" Background="#131926" BorderBrush="#26334D" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,10">
+                    <!-- LEFT COLUMN: Clickable AI Team Roster + Stage Pipeline -->
+                    <Border Grid.Column="0" Background="#12161F" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,0,1,0" Padding="12,14">
                         <DockPanel>
-                            <Button x:Name="BtnOpenLoginTerminal" DockPanel.Dock="Right" Content="重新登录 / 打开终端" Padding="10,4" Margin="8,0,0,0" Visibility="Collapsed" Click="BtnOpenLoginTerminal_Click"/>
-                            <TextBlock x:Name="TxtPreflightBar" Text="预检：请选择项目与 Harness" FontSize="12" Foreground="#BFDBFE" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <!-- Workflow Stage Progress (bottom pinned) -->
+                            <Border DockPanel.Dock="Bottom" Background="#171C27" BorderBrush="#263042" BorderThickness="1" CornerRadius="8" Padding="10,10" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="当前项目流程" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" Margin="0,0,0,8"/>
+                                    <ItemsControl x:Name="StagePipelineControl">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" Margin="0,2">
+                                                    <Ellipse Width="8" Height="8" Fill="{Binding DotBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding Label}" FontSize="12" Foreground="{Binding TextBrush}" FontWeight="{Binding FontWeight}"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="点击选一位 AI 协作" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" Margin="2,0,0,8"/>
+                                    <ItemsControl x:Name="TeamRosterControl">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Tag="{Binding AdapterId}" Click="BtnSelectRosterAgent_Click"
+                                                        Margin="0,0,0,7" Cursor="Hand">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                    <Border Background="{Binding CardBg}" BorderBrush="{Binding CardBorder}" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                                                        <DockPanel>
+                                                            <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="16" Background="{Binding AvatarBg}" Margin="0,0,9,0">
+                                                                <TextBlock Text="{Binding Initials}" FontSize="12" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <StackPanel VerticalAlignment="Center">
+                                                                <DockPanel>
+                                                                    <Ellipse DockPanel.Dock="Right" Width="7" Height="7" Fill="{Binding DotBrush}" VerticalAlignment="Center"/>
+                                                                    <TextBlock Text="{Binding ShortName}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                                                                </DockPanel>
+                                                                <TextBlock Text="{Binding SubLine}" FontSize="11" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                    </Border>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </ScrollViewer>
                         </DockPanel>
                     </Border>
 
-                    <!-- Live Streaming Chat & Progress Transcript -->
-                    <Border Grid.Row="2" Background="#11151D" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
-                        <ScrollViewer x:Name="CockpitChatScroll" VerticalScrollBarVisibility="Auto">
-                            <ItemsControl x:Name="CockpitMessagesControl">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{Binding BubbleBg}" BorderBrush="{Binding BubbleBorder}" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="{Binding BubbleMargin}">
-                                            <StackPanel>
-                                                <DockPanel Margin="0,0,0,4">
-                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" FontSize="11" Foreground="{StaticResource TextMuted}"/>
-                                                    <TextBlock Text="{Binding HeaderText}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding HeaderFg}"/>
-                                                </DockPanel>
-                                                <TextBox Text="{Binding Content, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Padding="0" Foreground="{StaticResource TextPrimary}" FontSize="13"/>
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Border>
+                    <!-- CENTER COLUMN: Clean Markdown Conversation Stream + Simple Composer -->
+                    <Grid Grid.Column="1" Margin="16,12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
 
-                    <!-- Two-way Feedback Action Bar -->
-                    <DockPanel Grid.Row="3" Margin="0,0,0,8">
-                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                            <Button Content="复制最新回复" Padding="9,4" Margin="0,0,6,0" Click="BtnCopyLastReply_Click"/>
-                            <Button Content="转交 #handoff 复核" Padding="9,4" Margin="0,0,6,0" Click="BtnHandoffLastReply_Click"/>
-                            <Button Content="采纳为后续任务" Padding="9,4" Margin="0,0,6,0" Click="BtnTaskFromLastReply_Click"/>
-                            <Button Content="记入决策知识库" Padding="9,4" Click="BtnSaveReplyToKnowledge_Click"/>
-                        </StackPanel>
-                        <TextBlock x:Name="TxtCockpitRunStatus" Text="空闲 · 可直接发送任务或对话（无需打开原 Harness）" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
-                    </DockPanel>
+                        <!-- Friendly Active Agent Header -->
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                <Button x:Name="BtnToggleAdvanced" Content="模型 / 高级设置" Padding="9,4" FontSize="11" Margin="0,0,6,0" Click="BtnToggleAdvanced_Click"/>
+                                <Button x:Name="BtnOpenLoginTerminal" Content="登录终端" Padding="9,4" FontSize="11" Visibility="Collapsed" Click="BtnOpenLoginTerminal_Click"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtActiveAgentTitle" Text="WorkBuddy" FontSize="16" FontWeight="Bold"/>
+                                <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TxtActiveModelPill" Text="kimi-k3.2-flash" FontSize="11" Foreground="#93C5FD"/>
+                                </Border>
+                                <TextBlock x:Name="TxtActiveStatusInline" Text="空闲 · 直接说你想做什么" Style="{StaticResource MutedText}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </DockPanel>
 
-                    <!-- Composer -->
-                    <Border Grid.Row="4" Style="{StaticResource CardBorder}" Padding="10">
-                        <StackPanel>
-                            <WrapPanel Margin="0,0,0,6">
-                                <Button Content="评审当前项目" Padding="8,3" Margin="0,0,6,0" FontSize="11" Tag="请只读评审当前项目结构，给出 3 条最关键的改进建议（附理由）。" Click="BtnQuickPrompt_Click"/>
-                                <Button Content="检查潜在 Bug" Padding="8,3" Margin="0,0,6,0" FontSize="11" Tag="请快速检查本项目可能存在的并发、安全或异常处理隐患，列出位置与修复思路。" Click="BtnQuickPrompt_Click"/>
-                                <Button Content="任务进度反馈" Padding="8,3" Margin="0,0,6,0" FontSize="11" Tag="请以协作工程师视角汇报你对当前任务的看法、风险、需要其他 AI 协助的事项。" Click="BtnQuickPrompt_Click"/>
-                                <Button Content="向团队提建议" Padding="8,3" FontSize="11" Tag="请为 Synapse 下一步迭代提出 2–3 条具体可执行的任务提案。" Click="BtnQuickPrompt_Click"/>
-                            </WrapPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="TxtCockpitPrompt" Height="64" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" KeyDown="TxtCockpitPrompt_KeyDown" Margin="0,0,10,0"/>
-                                <Button x:Name="BtnCockpitSend" Grid.Column="1" Content="发送并执行" Style="{StaticResource PrimaryBtn}" Width="108" Height="64" Margin="0,0,8,0" Click="BtnCockpitSend_Click"/>
-                                <Button x:Name="BtnCockpitCancel" Grid.Column="2" Content="取消" Style="{StaticResource DangerBtn}" Width="68" Height="64" IsEnabled="False" Click="BtnCockpitCancel_Click"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                </Grid>
-
-                <!-- PAGE 1: OVERVIEW -->
-                <ScrollViewer x:Name="PageOverview" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBase}">
-                    <StackPanel>
-                        <TextBlock Text="总览 · 指挥台" Style="{StaticResource SectionTitle}"/>
-                        <!-- KPI Row -->
-                        <UniformGrid Columns="4" Margin="0,0,0,14">
-                            <Border Style="{StaticResource CardBorder}" Margin="0,0,10,0">
-                                <StackPanel>
-                                    <TextBlock Text="已连接适配器" Style="{StaticResource MutedText}"/>
-                                    <TextBlock x:Name="KpiConnected" Text="0" FontSize="26" FontWeight="Bold" Foreground="{StaticResource OkBrush}" Margin="0,4,0,0"/>
-                                    <TextBlock x:Name="KpiConnectedSub" Text="点击顶部探测更新" Style="{StaticResource MutedText}"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource CardBorder}" Margin="0,0,10,0">
-                                <StackPanel>
-                                    <TextBlock Text="已注册项目" Style="{StaticResource MutedText}"/>
-                                    <TextBlock x:Name="KpiProjects" Text="0" FontSize="26" FontWeight="Bold" Margin="0,4,0,0"/>
-                                    <TextBlock x:Name="KpiTasksSub" Text="活跃任务 0" Style="{StaticResource MutedText}"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource CardBorder}" Margin="0,0,10,0">
-                                <StackPanel>
-                                    <TextBlock Text="待董事长决策" Style="{StaticResource MutedText}"/>
-                                    <TextBlock x:Name="KpiDecisions" Text="0" FontSize="26" FontWeight="Bold" Foreground="{StaticResource WarnBrush}" Margin="0,4,0,0"/>
-                                    <TextBlock Text="审批 / 验收 / 阻塞" Style="{StaticResource MutedText}"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource CardBorder}">
-                                <StackPanel>
-                                    <TextBlock Text="最严格可用额度" Style="{StaticResource MutedText}"/>
-                                    <TextBlock x:Name="KpiQuota" Text="未知" FontSize="26" FontWeight="Bold" Foreground="{StaticResource Accent}" Margin="0,4,0,0"/>
-                                    <TextBlock x:Name="KpiQuotaSub" Text="仅展示真实官方/手动来源" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                            </Border>
-                        </UniformGrid>
-
-                        <!-- Agent Cards -->
-                        <TextBlock Text="AI Harness 状态与额度" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,8"/>
-                        <ItemsControl x:Name="AgentCardsControl" Margin="0,0,0,14">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Style="{StaticResource CardBorder}" Width="346" Margin="0,0,12,12">
-                                        <StackPanel>
-                                            <DockPanel Margin="0,0,0,6">
-                                                <Border DockPanel.Dock="Right" CornerRadius="4" Padding="6,2" Background="{Binding BadgeBg}" Margin="8,0,0,0">
-                                                    <TextBlock Text="{Binding ConnectionText}" FontSize="11" Foreground="{Binding BadgeFg}" FontWeight="SemiBold"/>
-                                                </Border>
-                                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
-                                            </DockPanel>
-                                            <TextBlock Text="{Binding MetaLine}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                                            <TextBlock Text="{Binding WorkLine}" FontSize="12" Margin="0,0,0,4"/>
-                                            <TextBlock Text="{Binding QuotaLine}" FontSize="12" Foreground="#93C5FD" Margin="0,0,0,4" TextWrapping="Wrap"/>
-                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource MutedText}" TextWrapping="Wrap" MaxHeight="38" TextTrimming="CharacterEllipsis"/>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <!-- Scheduler Suggestions -->
-                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                        <!-- Collapsible Advanced Options (hidden by default for zero clutter!) -->
+                        <Border x:Name="AdvancedOptionsPanel" Grid.Row="1" Style="{StaticResource CardBorder}" Padding="10,8" Margin="0,0,0,8" Visibility="Collapsed">
                             <StackPanel>
-                                <DockPanel Margin="0,0,0,8">
-                                    <Button DockPanel.Dock="Right" Content="运行 Demo 闭环演练" Click="BtnRunDemoLoop_Click" Margin="6,0,0,0"/>
-                                    <TextBlock Text="调度器分派建议（零 LLM 开销 · 确定性排序）" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                </DockPanel>
-                                <ListView x:Name="SuggestionsList" Height="150">
-                                    <ListView.View>
-                                        <GridView>
-                                            <GridViewColumn Header="任务" Width="260" DisplayMemberBinding="{Binding TaskTitle}"/>
-                                            <GridViewColumn Header="推荐 Agent" Width="170" DisplayMemberBinding="{Binding RecommendedAgentName}"/>
-                                            <GridViewColumn Header="推荐理由 / 阻断原因" Width="540" DisplayMemberBinding="{Binding Rationale}"/>
-                                        </GridView>
-                                    </ListView.View>
-                                </ListView>
+                                <WrapPanel Margin="0,0,0,6">
+                                    <TextBlock Text="模型" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="CmbCockpitModel" Width="210" IsEditable="True" Margin="0,0,12,0" SelectionChanged="CmbCockpitModel_SelectionChanged"/>
+                                    <TextBlock Text="推理强度" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="CmbCockpitEffort" Width="92" Margin="0,0,12,0">
+                                        <ComboBoxItem Content="low" IsSelected="True"/>
+                                        <ComboBoxItem Content="medium"/>
+                                        <ComboBoxItem Content="high"/>
+                                        <ComboBoxItem Content="default"/>
+                                    </ComboBox>
+                                    <TextBlock Text="权限" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="CmbCockpitSandbox" Width="105" Margin="0,0,12,0">
+                                        <ComboBoxItem Content="只读检查" IsSelected="True"/>
+                                        <ComboBoxItem Content="工作区写入"/>
+                                    </ComboBox>
+                                    <TextBlock Text="关联任务" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="CmbCockpitTask" Width="165" SelectionChanged="CmbCockpitTask_SelectionChanged"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="TxtPreflightBar" Text="" FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
-                    </StackPanel>
-                </ScrollViewer>
 
-                <!-- PAGE 2: PROJECTS -->
-                <Grid x:Name="PageProjects" Visibility="Collapsed">
+                        <!-- Rich Markdown Conversation Area -->
+                        <Border Grid.Row="2" Background="#10141C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,8">
+                            <Grid>
+                                <!-- Empty State Onboarding -->
+                                <StackPanel x:Name="EmptyWorkspaceHint" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed" MaxWidth="420">
+                                    <TextBlock Text="👋 欢迎来到 Synapse 工作台" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                                    <TextBlock Text="不需要再打开好几个 AI 窗口。在左边选一位 AI，直接告诉它你想做什么，结果和评审都会自动留在这里。"
+                                               Style="{StaticResource MutedText}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,16"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <Button Content="先注册一个项目" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnQuickAddProject_Click"/>
+                                        <Button Content="一键体验 Demo 闭环" Click="BtnRunDemoLoop_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <ScrollViewer x:Name="CockpitChatScroll" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl x:Name="CockpitMessagesControl">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{Binding BubbleBg}" BorderBrush="{Binding BubbleBorder}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="{Binding BubbleMargin}">
+                                                    <StackPanel>
+                                                        <DockPanel Margin="0,0,0,6">
+                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" FontSize="11" Foreground="{StaticResource TextMuted}"/>
+                                                            <TextBlock Text="{Binding HeaderText}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding HeaderFg}"/>
+                                                        </DockPanel>
+                                                        <!-- Native Markdown RichTextBox (supports bold, code, headings, lists, selectable!) -->
+                                                        <RichTextBox local:MarkdownHelper.MarkdownText="{Binding Content}"
+                                                                     IsReadOnly="True" IsDocumentEnabled="True"
+                                                                     Background="Transparent" BorderThickness="0" Padding="0"
+                                                                     Foreground="{StaticResource TextPrimary}"/>
+                                                        <!-- Actionable Extracted Feedback Chips -->
+                                                        <ItemsControl ItemsSource="{Binding FeedbackChips}" Margin="0,6,0,0">
+                                                            <ItemsControl.ItemsPanel>
+                                                                <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                                            </ItemsControl.ItemsPanel>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Border Background="#182132" BorderBrush="#2E3D58" BorderThickness="1" CornerRadius="6" Padding="7,3" Margin="0,4,6,0">
+                                                                        <StackPanel Orientation="Horizontal">
+                                                                            <TextBlock Text="{Binding Badge}" FontSize="10" FontWeight="Bold" Foreground="{Binding BadgeFg}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                                            <TextBlock Text="{Binding ShortText}" FontSize="11" Foreground="#CBD5E1" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                            <Button Content="+建任务" Tag="{Binding Summary}" Padding="6,1" FontSize="10" Margin="6,0,0,0" Click="BtnChipToTask_Click"/>
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+
+                        <!-- Quick One-Click Follow-Up Actions -->
+                        <DockPanel Grid.Row="3" Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                <Button Content="让另一 AI 复核" Padding="9,4" FontSize="11" Margin="0,0,6,0" Click="BtnHandoffLastReply_Click"/>
+                                <Button Content="采纳为任务" Padding="9,4" FontSize="11" Margin="0,0,6,0" Click="BtnTaskFromLastReply_Click"/>
+                                <Button Content="存为决策" Padding="9,4" FontSize="11" Margin="0,0,6,0" Click="BtnSaveReplyToKnowledge_Click"/>
+                                <Button Content="复制" Padding="9,4" FontSize="11" Click="BtnCopyLastReply_Click"/>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtCockpitRunStatus" Text="提示：Ctrl+Enter 快速发送 · 写讨论不消耗额度" Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <!-- Simple Big Composer -->
+                        <Border Grid.Row="4" Style="{StaticResource CardBorder}" Padding="10">
+                            <StackPanel>
+                                <WrapPanel Margin="0,0,0,6">
+                                    <Button Content="帮我评审当前项目" Padding="8,3" FontSize="11" Margin="0,0,6,0" Tag="请只读评审当前项目，用【建议】【风险】【需协作】格式列出最关键的 3 条改进点。" Click="BtnQuickPrompt_Click"/>
+                                    <Button Content="检查潜在 Bug" Padding="8,3" FontSize="11" Margin="0,0,6,0" Tag="请检查本项目最可能的并发、安全或崩溃隐患，用【风险】列出位置与修法。" Click="BtnQuickPrompt_Click"/>
+                                    <Button Content="提下一步任务建议" Padding="8,3" FontSize="11" Margin="0,0,6,0" Tag="请给出 2–3 条可以立即并行分工的任务提案，标明【需协作】对象。" Click="BtnQuickPrompt_Click"/>
+                                </WrapPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TxtCockpitPrompt" Height="64" AcceptsReturn="True" TextWrapping="Wrap"
+                                             VerticalScrollBarVisibility="Auto" KeyDown="TxtCockpitPrompt_KeyDown"
+                                             Margin="0,0,10,0" FontSize="13"/>
+                                    <Button x:Name="BtnCockpitSend" Grid.Column="1" Content="发送给 AI" Style="{StaticResource PrimaryBtn}"
+                                            MinWidth="116" Height="64" Margin="0,0,6,0" Click="BtnCockpitSend_Click"/>
+                                    <Button x:Name="BtnCockpitCancel" Grid.Column="2" Content="停止" Style="{StaticResource DangerBtn}"
+                                            Width="58" Height="64" IsEnabled="False" Click="BtnCockpitCancel_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- RIGHT COLUMN: Waiting For You + Live Team Activity -->
+                    <Border Grid.Column="2" Background="#12161F" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1,0,0,0" Padding="12,14">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <!-- Pending Human Decisions -->
+                                <TextBlock x:Name="TxtWaitingHeader" Text="等你处理 (0)" FontSize="13" FontWeight="SemiBold" Margin="2,0,0,8"/>
+                                <Border x:Name="WaitingEmptyCard" Background="#141C1A" BorderBrush="#234237" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="✓ 目前没有卡住的审批或验收" FontSize="12" Foreground="#86EFAC" FontWeight="SemiBold"/>
+                                        <TextBlock Text="AI 们提交成果或遇到阻塞时会自动出现在这里。" Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                                        <Button Content="▶ 跑一遍 Demo 闭环体验" Padding="8,4" FontSize="11" Click="BtnRunDemoLoop_Click"/>
+                                    </StackPanel>
+                                </Border>
+                                <ItemsControl x:Name="WaitingCardsControl" Margin="0,0,0,12">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#241D14" BorderBrush="#6B4F1D" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding CategoryZh}" FontSize="10" Foreground="#FCD34D" FontWeight="Bold"/>
+                                                    <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" MaxHeight="60" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Button Content="✓ 通过验收" Style="{StaticResource PrimaryBtn}" Tag="{Binding DecisionId}" Padding="8,3" FontSize="11" Margin="0,0,6,0" Click="BtnInlineApprove_Click"/>
+                                                        <Button Content="↩ 退回" Style="{StaticResource DangerBtn}" Tag="{Binding DecisionId}" Padding="8,3" FontSize="11" Click="BtnInlineReject_Click"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <!-- Quota / Safety Callout (shown when selected agent has notable constraint) -->
+                                <Border x:Name="QuotaAlertCard" Background="#231B26" BorderBrush="#5B3A66" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12" Visibility="Collapsed">
+                                    <TextBlock x:Name="TxtQuotaAlert" FontSize="11" Foreground="#F5D0FE" TextWrapping="Wrap"/>
+                                </Border>
+
+                                <!-- Live Team Digest -->
+                                <DockPanel Margin="2,2,0,8">
+                                    <Button DockPanel.Dock="Right" Content="全部" Padding="6,2" FontSize="10" Tag="feed" Click="Nav_Click"/>
+                                    <TextBlock Text="AI 团队最近动态" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <ItemsControl x:Name="RightDigestControl">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#181D27" BorderBrush="#262E3E" BorderThickness="1" CornerRadius="7" Padding="9,7" Margin="0,0,0,6">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding TimeShort}" FontSize="10" Foreground="{StaticResource TextMuted}"/>
+                                                        <TextBlock Text="{Binding Headline}" FontSize="11" FontWeight="SemiBold" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
+                                                    </DockPanel>
+                                                    <TextBlock Text="{Binding Preview}" Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+
+                <!-- ═══════════════════════════════════════════════════ -->
+                <!-- VIEW 2: TASK BOARD (4-Column Visual Kanban)         -->
+                <!-- ═══════════════════════════════════════════════════ -->
+                <Grid x:Name="PageBoard" Visibility="Collapsed" Margin="18,14">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Text="项目注册表（只读探测 · 显式授权后创建隔离工作区）" Style="{StaticResource SectionTitle}"/>
-                    <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                    <TextBlock Text="任务看板（每项任务自带隔离工作区与独立审查）" Style="{StaticResource SectionTitle}"/>
+
+                    <!-- Simple New Task Bar -->
+                    <Border Grid.Row="1" Style="{StaticResource CardBorder}" Padding="12,9" Margin="0,0,0,12">
                         <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="220"/>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="150"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="TxtProjectName" Margin="0,0,8,0" ToolTip="项目名称"/>
-                            <TextBox x:Name="TxtProjectPath" Grid.Column="1" Margin="0,0,8,0" ToolTip="项目根目录绝对路径"/>
-                            <Button Grid.Column="2" Content="选择文件夹…" Margin="0,0,8,0" Click="BtnBrowseProject_Click"/>
-                            <Button Grid.Column="3" Content="注册项目" Style="{StaticResource PrimaryBtn}" Click="BtnRegisterProject_Click"/>
+                            <TextBox x:Name="TxtTaskTitle" Margin="0,0,8,0" ToolTip="任务标题（一句话说清要做什么）"/>
+                            <TextBox x:Name="TxtTaskGoal" Grid.Column="1" Margin="0,0,8,0" ToolTip="具体说明或验收要求（可选）"/>
+                            <TextBox x:Name="TxtTaskScope" Grid.Column="2" Margin="0,0,8,0" ToolTip="锁定文件范围，逗号分隔（防冲突）"/>
+                            <Button Grid.Column="3" Content="+ 新建任务" Style="{StaticResource PrimaryBtn}" Click="BtnCreateTask_Click"/>
                         </Grid>
                     </Border>
-                    <ListView Grid.Row="2" x:Name="ProjectsList">
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="项目名称" Width="210" DisplayMemberBinding="{Binding Name}"/>
-                                <GridViewColumn Header="根目录" Width="320" DisplayMemberBinding="{Binding RootPath}"/>
-                                <GridViewColumn Header="Git 状态" Width="130" DisplayMemberBinding="{Binding GitBadge}"/>
-                                <GridViewColumn Header="分支 / HEAD" Width="170" DisplayMemberBinding="{Binding BranchHead}"/>
-                                <GridViewColumn Header="说明" Width="240" DisplayMemberBinding="{Binding GitStatusSummary}"/>
-                            </GridView>
-                        </ListView.View>
-                    </ListView>
+
+                    <!-- 4 Kanban Columns -->
+                    <UniformGrid Grid.Row="2" Columns="4">
+                        <Border Background="#131720" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,8,0">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="待办 / 排队" FontSize="13" FontWeight="SemiBold" Foreground="#CBD5E1" Margin="2,0,0,8"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl x:Name="ColTodo" ItemTemplate="{StaticResource KanbanCardTpl}"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+                        <Border Background="#131720" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,8,0">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="进行中" FontSize="13" FontWeight="SemiBold" Foreground="#60A5FA" Margin="2,0,0,8"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl x:Name="ColRunning" ItemTemplate="{StaticResource KanbanCardTpl}"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+                        <Border Background="#131720" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,8,0">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="待审查 / 待验收" FontSize="13" FontWeight="SemiBold" Foreground="#FBBF24" Margin="2,0,0,8"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl x:Name="ColReview" ItemTemplate="{StaticResource KanbanCardTpl}"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+                        <Border Background="#131720" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="8" Padding="10">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="已验收 / 完成" FontSize="13" FontWeight="SemiBold" Foreground="#4ADE80" Margin="2,0,0,8"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl x:Name="ColDone" ItemTemplate="{StaticResource KanbanCardTpl}"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+                    </UniformGrid>
                 </Grid>
 
-                <!-- PAGE 3: TASKS -->
-                <Grid x:Name="PageTasks" Visibility="Collapsed">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-                    <TextBlock Text="任务面板（状态机 · 隔离工作区 · 独立审查）" Style="{StaticResource SectionTitle}"/>
-                    <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
-                        <WrapPanel>
-                            <TextBlock Text="标题" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TxtTaskTitle" Width="220" Margin="0,0,10,0"/>
-                            <TextBlock Text="目标" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TxtTaskGoal" Width="260" Margin="0,0,10,0"/>
-                            <TextBlock Text="文件范围(逗号分隔)" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TxtTaskScope" Width="160" Margin="0,0,10,0"/>
-                            <TextBlock Text="预算上限" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TxtTaskBudget" Text="1" Width="56" Margin="0,0,10,0"/>
-                            <Button Content="创建任务" Style="{StaticResource PrimaryBtn}" Click="BtnCreateTask_Click" Margin="0,0,8,0"/>
-                            <Button Content="为选中任务创建工作区" Click="BtnProvisionWorkspace_Click" Margin="0,0,8,0"/>
-                            <Button Content="模拟提交审查(Demo)" Click="BtnSubmitTaskReview_Click"/>
-                        </WrapPanel>
-                    </Border>
-                    <ListView Grid.Row="2" x:Name="TasksList">
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="ID" Width="110" DisplayMemberBinding="{Binding TaskId}"/>
-                                <GridViewColumn Header="标题" Width="240" DisplayMemberBinding="{Binding Title}"/>
-                                <GridViewColumn Header="状态" Width="105" DisplayMemberBinding="{Binding StateZh}"/>
-                                <GridViewColumn Header="版本" Width="52" DisplayMemberBinding="{Binding Version}"/>
-                                <GridViewColumn Header="优先级" Width="62" DisplayMemberBinding="{Binding Priority}"/>
-                                <GridViewColumn Header="负责 Agent" Width="130" DisplayMemberBinding="{Binding AssignedAgentId}"/>
-                                <GridViewColumn Header="工作区" Width="230" DisplayMemberBinding="{Binding WorkspacePath}"/>
-                                <GridViewColumn Header="状态说明" Width="200" DisplayMemberBinding="{Binding StateReason}"/>
-                            </GridView>
-                        </ListView.View>
-                    </ListView>
-                </Grid>
-
-                <!-- PAGE 4: COMMS -->
-                <Grid x:Name="PageComms" Visibility="Collapsed">
+                <!-- ═══════════════════════════════════════════════════ -->
+                <!-- VIEW 3: AI ACTIVITY FEED (Unified Human Timeline)   -->
+                <!-- ═══════════════════════════════════════════════════ -->
+                <Grid x:Name="PageFeed" Visibility="Collapsed" Margin="18,14">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
@@ -342,163 +451,139 @@
                     </Grid.RowDefinitions>
                     <DockPanel Margin="0,0,0,10">
                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                            <Button Content="#discussion" Tag="discussion" Margin="0,0,6,0" Click="Channel_Click"/>
-                            <Button Content="#decisions" Tag="decisions" Margin="0,0,6,0" Click="Channel_Click"/>
-                            <Button Content="#handoff" Tag="handoff" Margin="0,0,6,0" Click="Channel_Click"/>
-                            <Button Content="#review" Tag="review" Margin="0,0,6,0" Click="Channel_Click"/>
-                            <Button Content="全部频道" Tag="" Click="Channel_Click"/>
+                            <Button Content="全部" Tag="" Margin="0,0,6,0" Click="Channel_Click"/>
+                            <Button Content="评审意见" Tag="review" Margin="0,0,6,0" Click="Channel_Click"/>
+                            <Button Content="任务交接" Tag="handoff" Margin="0,0,6,0" Click="Channel_Click"/>
+                            <Button Content="工作台对话" Tag="cockpit" Margin="0,0,6,0" Click="Channel_Click"/>
+                            <Button Content="自由讨论" Tag="discussion" Click="Channel_Click"/>
                         </StackPanel>
-                        <TextBlock x:Name="CommsTitle" Text="通信讨论区（#discussion · 写消息零额度消耗）" Style="{StaticResource SectionTitle}" Margin="0"/>
+                        <TextBlock x:Name="CommsTitle" Text="AI 动态时间线（所有 AI 的讨论、评审与交接都在这里）" Style="{StaticResource SectionTitle}" Margin="0"/>
                     </DockPanel>
-                    <ListView Grid.Row="1" x:Name="MessagesList" Margin="0,0,0,10">
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="时间" Width="125" DisplayMemberBinding="{Binding TimeLocal}"/>
-                                <GridViewColumn Header="频道" Width="95" DisplayMemberBinding="{Binding Channel}"/>
-                                <GridViewColumn Header="发送者" Width="125" DisplayMemberBinding="{Binding SenderId}"/>
-                                <GridViewColumn Header="跳数" Width="48" DisplayMemberBinding="{Binding HopCount}"/>
-                                <GridViewColumn Header="内容" Width="620" DisplayMemberBinding="{Binding Body}"/>
-                            </GridView>
-                        </ListView.View>
-                    </ListView>
-                    <Border Grid.Row="2" Style="{StaticResource CardBorder}">
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,0,10">
+                        <ItemsControl x:Name="FeedItemsControl">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource CardBorder}" Padding="14,10" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,6">
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding TimeLocal}" Style="{StaticResource MutedText}"/>
+                                                <Border Background="#1E293B" CornerRadius="4" Padding="6,1" Margin="0,0,8,0">
+                                                    <TextBlock Text="{Binding ChannelZh}" FontSize="11" Foreground="#93C5FD" FontWeight="SemiBold"/>
+                                                </Border>
+                                                <TextBlock Text="{Binding Headline}" FontSize="13" FontWeight="SemiBold"/>
+                                            </DockPanel>
+                                            <RichTextBox local:MarkdownHelper.MarkdownText="{Binding Body}"
+                                                         IsReadOnly="True" IsDocumentEnabled="True"
+                                                         Background="Transparent" BorderThickness="0" Padding="0"
+                                                         Foreground="{StaticResource TextPrimary}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="10">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="TxtMessageBody" Margin="0,0,10,0" ToolTip="输入消息（支持 @agent，聊天内容不会自动成为授权命令）"/>
-                            <Button Grid.Column="1" Content="发送到当前频道" Style="{StaticResource PrimaryBtn}" Click="BtnSendMessage_Click"/>
+                            <TextBox x:Name="TxtMessageBody" Margin="0,0,10,0" ToolTip="向讨论区发一条消息（零额度消耗）"/>
+                            <Button Grid.Column="1" Content="发到动态区" Style="{StaticResource PrimaryBtn}" Click="BtnSendMessage_Click"/>
                         </Grid>
                     </Border>
                 </Grid>
 
-                <!-- PAGE 5: DECISIONS -->
-                <Grid x:Name="PageDecisions" Visibility="Collapsed">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-                    <TextBlock Text="验收与决策中心（安全审批与产品验收分离 · 禁止 AI 自批）" Style="{StaticResource SectionTitle}"/>
-                    <ListView Grid.Row="1" x:Name="DecisionsList" Margin="0,0,0,10">
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="类别" Width="130" DisplayMemberBinding="{Binding CategoryZh}"/>
-                                <GridViewColumn Header="状态" Width="85" DisplayMemberBinding="{Binding Status}"/>
-                                <GridViewColumn Header="标题" Width="260" DisplayMemberBinding="{Binding Title}"/>
-                                <GridViewColumn Header="详情与证据" Width="450" DisplayMemberBinding="{Binding Detail}"/>
-                                <GridViewColumn Header="推荐选项" Width="120" DisplayMemberBinding="{Binding RecommendedOption}"/>
-                            </GridView>
-                        </ListView.View>
-                    </ListView>
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
-                        <TextBox x:Name="TxtDecisionNote" Width="320" Margin="0,0,10,0" ToolTip="审批备注"/>
-                        <Button Content="批准 / 接受交付" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnApproveDecision_Click"/>
-                        <Button Content="拒绝 / 退回修改" Style="{StaticResource DangerBtn}" Click="BtnRejectDecision_Click"/>
-                    </StackPanel>
-                </Grid>
-
-                <!-- PAGE 6: LOGS & KNOWLEDGE -->
-                <Grid x:Name="PageLogs" Visibility="Collapsed">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-                    <DockPanel Margin="0,0,0,8">
-                        <Button DockPanel.Dock="Right" Content="导出项目 Markdown 知识库" Click="BtnExportKnowledge_Click"/>
-                        <TextBlock Text="脱敏事件流与项目知识记忆" Style="{StaticResource SectionTitle}" Margin="0"/>
-                    </DockPanel>
-                    <ListView Grid.Row="1" x:Name="EventsList" Margin="0,0,0,10" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="#" Width="60" DisplayMemberBinding="{Binding Sequence}"/>
-                                <GridViewColumn Header="时间" Width="125" DisplayMemberBinding="{Binding TimeLocal}"/>
-                                <GridViewColumn Header="适配器" Width="120" DisplayMemberBinding="{Binding SourceAdapter}"/>
-                                <GridViewColumn Header="类型" Width="120" DisplayMemberBinding="{Binding Kind}"/>
-                                <GridViewColumn Header="摘要（已脱敏）" Width="620" DisplayMemberBinding="{Binding Summary}"/>
-                            </GridView>
-                        </ListView.View>
-                    </ListView>
-                    <Border Grid.Row="2" Style="{StaticResource CardBorder}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="180"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBox x:Name="TxtKnowledgeTitle" Margin="0,0,8,0" ToolTip="决策/实验标题"/>
-                            <TextBox x:Name="TxtKnowledgeContent" Grid.Column="1" Margin="0,0,8,0" ToolTip="内容（记录来源，不混入猜测）"/>
-                            <Button Grid.Column="2" Content="记录决策知识" Style="{StaticResource PrimaryBtn}" Click="BtnAddKnowledge_Click"/>
-                        </Grid>
-                    </Border>
-                </Grid>
-
-                <!-- PAGE 7: SETTINGS & DIAGNOSTICS -->
-                <ScrollViewer x:Name="PageSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBase}">
+                <!-- ═══════════════════════════════════════════════════ -->
+                <!-- VIEW 4: SETTINGS & ADAPTERS                         -->
+                <!-- ═══════════════════════════════════════════════════ -->
+                <ScrollViewer x:Name="PageSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBase}" Padding="18,14">
                     <StackPanel>
-                        <TextBlock Text="设置与诊断（适配器能力矩阵 · 路径覆盖 · 备份）" Style="{StaticResource SectionTitle}"/>
-                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="存储与工作区根目录" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                                <TextBlock x:Name="TxtRootsInfo" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                <StackPanel Orientation="Horizontal">
-                                    <Button Content="打开数据目录" Margin="0,0,8,0" Click="BtnOpenDataDir_Click"/>
-                                    <Button Content="备份 SQLite 快照" Margin="0,0,8,0" Click="BtnBackupDb_Click"/>
-                                    <Button Content="重新探测全部适配器" Style="{StaticResource PrimaryBtn}" Click="BtnProbeAll_Click"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
+                        <TextBlock Text="设置与连接诊断" Style="{StaticResource SectionTitle}"/>
 
+                        <!-- Projects Registry Card -->
                         <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="手动记录额度（适用于无公开余额 API 的 harness）" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                                <WrapPanel>
-                                    <TextBlock Text="账户别名" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                    <TextBox x:Name="TxtQuotaAcc" Text="acc-dsh-manual" Width="140" Margin="0,0,10,0"/>
-                                    <TextBlock Text="剩余额度" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                    <TextBox x:Name="TxtQuotaRem" Text="10" Width="70" Margin="0,0,10,0"/>
-                                    <TextBlock Text="单位" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                    <TextBox x:Name="TxtQuotaUnit" Text="calls" Width="70" Margin="0,0,10,0"/>
-                                    <Button Content="保存手动额度" Click="BtnSaveManualQuota_Click"/>
-                                </WrapPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource CardBorder}">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
-                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                        <Button Content="登录 WorkBuddy (codebuddy)" Padding="8,4" Margin="0,0,6,0" Tag="codebuddy" Click="BtnLoginSpecific_Click"/>
-                                        <Button Content="登录 TRAE (traecli)" Padding="8,4" Tag="traecli" Click="BtnLoginSpecific_Click"/>
-                                    </StackPanel>
-                                    <TextBlock Text="适配器实测矩阵" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Button DockPanel.Dock="Right" Content="打开数据目录" Click="BtnOpenDataDir_Click" Margin="6,0,0,0"/>
+                                    <Button DockPanel.Dock="Right" Content="备份 SQLite" Click="BtnBackupDb_Click" Margin="6,0,0,0"/>
+                                    <Button DockPanel.Dock="Right" Content="导出项目知识库" Click="BtnExportKnowledge_Click"/>
+                                    <TextBlock Text="已注册项目与存储" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <ListView x:Name="AdaptersList" Height="280">
+                                <TextBlock x:Name="TxtRootsInfo" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TxtProjectName" Margin="0,0,8,0" ToolTip="项目名称"/>
+                                    <TextBox x:Name="TxtProjectPath" Grid.Column="1" Margin="0,0,8,0" ToolTip="项目根目录"/>
+                                    <Button Grid.Column="2" Content="选择文件夹…" Margin="0,0,8,0" Click="BtnBrowseProject_Click"/>
+                                    <Button Grid.Column="3" Content="注册项目" Style="{StaticResource PrimaryBtn}" Click="BtnRegisterProject_Click"/>
+                                </Grid>
+                                <ListView x:Name="ProjectsList" Height="120">
                                     <ListView.View>
                                         <GridView>
-                                            <GridViewColumn Header="适配器" Width="210" DisplayMemberBinding="{Binding DisplayName}"/>
-                                            <GridViewColumn Header="协议" Width="150" DisplayMemberBinding="{Binding Protocol}"/>
-                                            <GridViewColumn Header="状态" Width="140" DisplayMemberBinding="{Binding ConnectionState}"/>
-                                            <GridViewColumn Header="版本" Width="130" DisplayMemberBinding="{Binding Version}"/>
-                                            <GridViewColumn Header="证据 / 阻断说明" Width="440" DisplayMemberBinding="{Binding Summary}"/>
+                                            <GridViewColumn Header="项目名称" Width="210" DisplayMemberBinding="{Binding Name}"/>
+                                            <GridViewColumn Header="根目录" Width="380" DisplayMemberBinding="{Binding RootPath}"/>
+                                            <GridViewColumn Header="Git 状态" Width="130" DisplayMemberBinding="{Binding GitBadge}"/>
+                                            <GridViewColumn Header="分支 / HEAD" Width="170" DisplayMemberBinding="{Binding BranchHead}"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
                             </StackPanel>
                         </Border>
+
+                        <!-- Adapters Card -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                        <Button Content="登录 WorkBuddy" Padding="9,4" Margin="0,0,6,0" Tag="codebuddy" Click="BtnLoginSpecific_Click"/>
+                                        <Button Content="登录 TRAE" Padding="9,4" Margin="0,0,6,0" Tag="traecli" Click="BtnLoginSpecific_Click"/>
+                                        <Button Content="重新探测全部" Style="{StaticResource PrimaryBtn}" Padding="9,4" Click="BtnProbeAll_Click"/>
+                                    </StackPanel>
+                                    <TextBlock Text="AI Harness 连接矩阵" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <ListView x:Name="AdaptersList" Height="230">
+                                    <ListView.View>
+                                        <GridView>
+                                            <GridViewColumn Header="适配器" Width="210" DisplayMemberBinding="{Binding DisplayName}"/>
+                                            <GridViewColumn Header="协议" Width="140" DisplayMemberBinding="{Binding Protocol}"/>
+                                            <GridViewColumn Header="状态" Width="130" DisplayMemberBinding="{Binding ConnectionState}"/>
+                                            <GridViewColumn Header="版本" Width="120" DisplayMemberBinding="{Binding Version}"/>
+                                            <GridViewColumn Header="说明 / 阻断原因" Width="460" DisplayMemberBinding="{Binding Summary}"/>
+                                        </GridView>
+                                    </ListView.View>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Manual Quota -->
+                        <Border Style="{StaticResource CardBorder}">
+                            <WrapPanel VerticalAlignment="Center">
+                                <TextBlock Text="手动记录额度：" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBlock Text="账户" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBox x:Name="TxtQuotaAcc" Text="acc-dsh-manual" Width="140" Margin="0,0,10,0"/>
+                                <TextBlock Text="剩余" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBox x:Name="TxtQuotaRem" Text="10" Width="70" Margin="0,0,10,0"/>
+                                <TextBlock Text="单位" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBox x:Name="TxtQuotaUnit" Text="calls" Width="70" Margin="0,0,10,0"/>
+                                <Button Content="保存" Click="BtnSaveManualQuota_Click"/>
+                            </WrapPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
-              </Grid>
             </Grid>
         </Grid>
 
         <!-- Bottom Status Bar -->
         <Border Grid.Row="2" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="14,0">
             <DockPanel>
-                <TextBlock x:Name="StatusFooterRight" DockPanel.Dock="Right" Text="准备就绪" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
-                <TextBlock x:Name="StatusFooterLeft" Text="Synapse 本地控制台 · 数据存储于 %LOCALAPPDATA%\Synapse\" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="StatusFooterRight" DockPanel.Dock="Right" Text="准备就绪" Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center"/>
+                <TextBlock x:Name="StatusFooterLeft" Text="Synapse 本地控制台 · 数据存储于 %LOCALAPPDATA%\Synapse\" Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center"/>
             </DockPanel>
         </Border>
     </Grid>
