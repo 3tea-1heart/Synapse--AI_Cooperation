@@ -107,6 +107,7 @@ public partial class MainWindow : Window
         {
             switch (e.Key)
             {
+                case Key.K: ToggleCommandPalette(); e.Handled = true; break;
                 case Key.D1: SwitchView("workspace"); e.Handled = true; break;
                 case Key.D2: SwitchView("board"); e.Handled = true; break;
                 case Key.D3: SwitchView("feed"); e.Handled = true; break;
@@ -114,6 +115,93 @@ public partial class MainWindow : Window
                 case Key.D5: SwitchView("settings"); e.Handled = true; break;
             }
         }
+        else if (e.Key == Key.Escape && CommandPaletteOverlay.Visibility == Visibility.Visible)
+        {
+            CommandPaletteOverlay.Visibility = Visibility.Collapsed;
+            e.Handled = true;
+        }
+    }
+
+    // ─── Raycast-style Ctrl+K Command Palette ────────────────────────
+    private sealed record PaletteCommand(string Title, string Shortcut, Action Run);
+    private List<PaletteCommand> _allPaletteCmds = [];
+
+    private void BtnOpenPalette_Click(object sender, RoutedEventArgs e) => ToggleCommandPalette();
+
+    private void ToggleCommandPalette()
+    {
+        if (CommandPaletteOverlay.Visibility == Visibility.Visible)
+        {
+            CommandPaletteOverlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _allPaletteCmds =
+        [
+            new("切换到：工作台", "Ctrl+1", () => SwitchView("workspace")),
+            new("切换到：任务看板", "Ctrl+2", () => SwitchView("board")),
+            new("切换到：AI 动态", "Ctrl+3", () => SwitchView("feed")),
+            new("切换到：额度与价格", "Ctrl+4", () => SwitchView("quota")),
+            new("切换到：设置", "Ctrl+5", () => SwitchView("settings")),
+            new("对话 AI：WorkBuddy (kimi-k3.2-flash / hy4.1-flash 免费)", "AI", () => { SwitchView("workspace"); _ = SelectAdapterAsync("workbuddy-acp"); }),
+            new("对话 AI：Codex (gpt-6.2-sol)", "AI", () => { SwitchView("workspace"); _ = SelectAdapterAsync("codex-rpc"); }),
+            new("对话 AI：DSH (DeepSeek Harness)", "AI", () => { SwitchView("workspace"); _ = SelectAdapterAsync("dsh-acp"); }),
+            new("同步 Git 提交到工作台", "Git", () => BtnSyncGitCommits_Click(this, new RoutedEventArgs())),
+            new("同步离线讨论板 DISCUSSION.md", "MD", () => BtnSyncDiscussionMd_Click(this, new RoutedEventArgs())),
+            new("刷新所有 AI 状态与额度", "Probe", () => BtnProbeAll_Click(this, new RoutedEventArgs())),
+            new("体验 Demo 闭环", "Demo", () => BtnRunDemoLoop_Click(this, new RoutedEventArgs())),
+            new("打开本地数据目录", "Dir", () => BtnOpenDataDir_Click(this, new RoutedEventArgs()))
+        ];
+        TxtPaletteSearch.Clear();
+        PaletteList.ItemsSource = _allPaletteCmds;
+        PaletteList.SelectedIndex = 0;
+        CommandPaletteOverlay.Visibility = Visibility.Visible;
+        TxtPaletteSearch.Focus();
+    }
+
+    private void TxtPaletteSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var q = TxtPaletteSearch.Text.Trim();
+        var filtered = string.IsNullOrEmpty(q)
+            ? _allPaletteCmds
+            : _allPaletteCmds.Where(c => c.Title.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        PaletteList.ItemsSource = filtered;
+        if (filtered.Count > 0) PaletteList.SelectedIndex = 0;
+    }
+
+    private void TxtPaletteSearch_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Down && PaletteList.Items.Count > 0)
+        {
+            PaletteList.SelectedIndex = Math.Min(PaletteList.Items.Count - 1, PaletteList.SelectedIndex + 1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up && PaletteList.Items.Count > 0)
+        {
+            PaletteList.SelectedIndex = Math.Max(0, PaletteList.SelectedIndex - 1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter)
+        {
+            RunSelectedPaletteCommand();
+            e.Handled = true;
+        }
+    }
+
+    private void PaletteList_Activate(object sender, MouseButtonEventArgs e) => RunSelectedPaletteCommand();
+
+    private void RunSelectedPaletteCommand()
+    {
+        if (PaletteList.SelectedItem is PaletteCommand cmd)
+        {
+            CommandPaletteOverlay.Visibility = Visibility.Collapsed;
+            cmd.Run();
+        }
+    }
+
+    private void PaletteBackdrop_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource == CommandPaletteOverlay)
+            CommandPaletteOverlay.Visibility = Visibility.Collapsed;
     }
 
     // ─── AI Team Roster Selection ────────────────────────────────────
@@ -297,8 +385,14 @@ public partial class MainWindow : Window
         var q5 = allQ.FirstOrDefault(q => q.AccountId == "acc-codex-local" && q.LimitId.Contains("primary"));
         var q7 = allQ.FirstOrDefault(q => q.AccountId == "acc-codex-local" && q.LimitId.Contains("secondary"));
         TxtQuotaCodex5h.Text = q5?.Remaining is double r5 ? $"剩 {r5:0}%" : "未知";
+        BarCodex5h.Value = q5?.Remaining ?? 0;
+        BarCodex5h.Foreground = QuotaColor(q5?.Remaining);
+        TxtQuotaCodex5h.Foreground = QuotaColor(q5?.Remaining);
         TxtQuotaCodex5hReset.Text = q5?.ResetAtUtc is DateTimeOffset rs5 ? $"重置：{rs5.ToLocalTime():MM-dd HH:mm}" : "重置时间：未知";
         TxtQuotaCodex7d.Text = q7?.Remaining is double r7 ? $"剩 {r7:0}%" : "未知";
+        BarCodex7d.Value = q7?.Remaining ?? 0;
+        BarCodex7d.Foreground = QuotaColor(q7?.Remaining);
+        TxtQuotaCodex7d.Foreground = QuotaColor(q7?.Remaining);
         TxtQuotaCodex7dReset.Text = q7?.ResetAtUtc is DateTimeOffset rs7 ? $"重置：{rs7.ToLocalTime():MM-dd HH:mm}" : "重置时间：未知";
 
         RefreshRosterAndHeader();
@@ -382,6 +476,17 @@ public partial class MainWindow : Window
                 _ => Color.FromRgb(139, 92, 246)
             };
 
+            double barVal = 0;
+            var barVis = Visibility.Collapsed;
+            Brush barBrush = Brushes.Transparent;
+            if (adapter.AdapterId == "codex-rpc" && codex5h?.Remaining is double cv)
+            {
+                barVal = cv; barVis = Visibility.Visible; barBrush = QuotaColor(cv);
+            }
+            else if (adapter.AdapterId == "workbuddy-acp" && st == ConnectionState.Connected)
+            {
+                barVal = 100; barVis = Visibility.Visible; barBrush = new SolidColorBrush(Color.FromRgb(34, 197, 94));
+            }
             roster.Add(new
             {
                 adapter.AdapterId,
@@ -390,9 +495,12 @@ public partial class MainWindow : Window
                 SubLine = subLine,
                 DotBrush = dotBrush,
                 AvatarBg = new SolidColorBrush(avatarHex),
-                CardBg = isSel ? new SolidColorBrush(Color.FromRgb(35, 40, 56)) : new SolidColorBrush(Color.FromRgb(20, 23, 28)),
-                CardBorder = isSel ? new SolidColorBrush(Color.FromRgb(94, 106, 210)) : new SolidColorBrush(Color.FromRgb(42, 47, 58)),
-                CardBorderThick = isSel ? new Thickness(2, 1, 1, 1) : new Thickness(1)
+                CardBg = isSel ? new SolidColorBrush(Color.FromRgb(30, 35, 54)) : new SolidColorBrush(Color.FromRgb(18, 21, 30)),
+                CardBorder = isSel ? new SolidColorBrush(Color.FromRgb(99, 102, 241)) : new SolidColorBrush(Color.FromRgb(32, 37, 52)),
+                CardBorderThick = isSel ? new Thickness(3, 1, 1, 1) : new Thickness(1),
+                BarValue = barVal,
+                BarBrush = barBrush,
+                BarVisibility = barVis
             });
         }
 
@@ -1070,14 +1178,24 @@ public partial class MainWindow : Window
             HeaderText = $"{FeedbackExtractor.ShortAgentName(sender)} · {tag}",
             TimeText = time.ToString("HH:mm"),
             Content = content,
-            BubbleBg = isUser ? new SolidColorBrush(Color.FromRgb(25, 39, 64)) : new SolidColorBrush(Color.FromRgb(25, 31, 42)),
-            BubbleBorder = isUser ? new SolidColorBrush(Color.FromRgb(59, 98, 168)) : new SolidColorBrush(Color.FromRgb(42, 52, 69)),
-            HeaderFg = isUser ? new SolidColorBrush(Color.FromRgb(147, 197, 253)) : new SolidColorBrush(Color.FromRgb(134, 239, 172)),
-            BubbleMargin = isUser ? new Thickness(80, 0, 0, 10) : new Thickness(0, 0, 40, 10)
+            // WorkBuddy v0.9 spec: AI replies are AIRY & BORDERLESS; user messages are sleek indigo pills!
+            BubbleBg = isUser ? new SolidColorBrush(Color.FromRgb(28, 34, 62)) : Brushes.Transparent,
+            BubbleBorder = isUser ? new SolidColorBrush(Color.FromRgb(67, 79, 138)) : new SolidColorBrush(Color.FromRgb(46, 54, 79)),
+            BubbleThick = isUser ? new Thickness(1) : new Thickness(2, 0, 0, 0),
+            BubblePad = isUser ? new Thickness(14, 10, 14, 10) : new Thickness(14, 4, 4, 6),
+            HeaderFg = isUser ? new SolidColorBrush(Color.FromRgb(165, 180, 252)) : new SolidColorBrush(Color.FromRgb(110, 231, 183)),
+            BubbleMargin = isUser ? new Thickness(90, 6, 0, 10) : new Thickness(2, 6, 30, 14)
         };
         if (!isUser) vm.RefreshFeedbackChips(content);
         return vm;
     }
+
+    private static Brush QuotaColor(double? remaining) => remaining switch
+    {
+        <= 15 => new SolidColorBrush(Color.FromRgb(248, 113, 113)),
+        <= 45 => new SolidColorBrush(Color.FromRgb(245, 158, 11)),
+        _ => new SolidColorBrush(Color.FromRgb(52, 211, 153))
+    };
 
     private static string ChannelToZh(string ch) => ch.ToLowerInvariant() switch
     {
@@ -1108,6 +1226,8 @@ public partial class MainWindow : Window
         public string Content { get => _content; set { _content = value; PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Content))); } }
         public Brush BubbleBg { get; init; } = Brushes.Transparent;
         public Brush BubbleBorder { get; init; } = Brushes.Transparent;
+        public Thickness BubbleThick { get; init; } = new(1);
+        public Thickness BubblePad { get; init; } = new(12, 8, 12, 8);
         public Brush HeaderFg { get; init; } = Brushes.White;
         public Thickness BubbleMargin { get; init; }
         public ObservableCollection<ChipVm> FeedbackChips { get; } = [];

@@ -37,7 +37,10 @@ public static class Program
             {
                 case "mcp":
                 {
-                    var token = GetArg(args, "--token") ?? Environment.GetEnvironmentVariable("SYNAPSE_TOKEN") ?? "";
+                    var tokenFile = GetArg(args, "--token-file");
+                    var token = !string.IsNullOrWhiteSpace(tokenFile) && File.Exists(tokenFile)
+                        ? File.ReadAllText(tokenFile, Encoding.UTF8).Trim()
+                        : GetArg(args, "--token") ?? Environment.GetEnvironmentVariable("SYNAPSE_TOKEN") ?? "";
                     var server = new McpServer(service, token);
                     string? line;
                     while ((line = await Console.In.ReadLineAsync()) is not null)
@@ -67,7 +70,11 @@ public static class Program
                 }
                 case "post":
                 {
-                    var token = service.AuthenticateToken(GetArg(args, "--token") ?? Environment.GetEnvironmentVariable("SYNAPSE_TOKEN") ?? "", requiredScope: "message:write");
+                    var postTokFile = GetArg(args, "--token-file");
+                    var rawPostTok = !string.IsNullOrWhiteSpace(postTokFile) && File.Exists(postTokFile)
+                        ? File.ReadAllText(postTokFile, Encoding.UTF8).Trim()
+                        : GetArg(args, "--token") ?? Environment.GetEnvironmentVariable("SYNAPSE_TOKEN") ?? "";
+                    var token = service.AuthenticateToken(rawPostTok, requiredScope: "message:write");
                     var pid = GetArg(args, "--project") ?? token.ProjectId;
                     if (token.ProjectId != "*" && !string.Equals(token.ProjectId, pid, StringComparison.OrdinalIgnoreCase))
                         throw new UnauthorizedAccessException("跨项目发帖被拒绝");
