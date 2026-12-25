@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Synapse.Bridge</RootNamespace>
     <AssemblyName>Synapse.Bridge</AssemblyName>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Synapse.Core\Synapse.Core.csproj" />

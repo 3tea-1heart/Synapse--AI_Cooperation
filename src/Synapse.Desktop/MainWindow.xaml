@@ -7,7 +7,8 @@
         Foreground="{StaticResource TextPrimary}"
         FontFamily="Microsoft YaHei UI, Segoe UI"
         Height="860" Width="1420" MinHeight="680" MinWidth="1120"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
         <DataTemplate x:Key="KanbanCardTpl">
             <Border Background="#1B212D" BorderBrush="#2D374A" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
@@ -42,7 +43,7 @@
                         <TextBlock Text="S" FontSize="16" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="Synapse" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
-                    <TextBlock Text="v0.7" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="6,3,14,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="v0.8" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="6,3,14,0" VerticalAlignment="Center"/>
                     <ComboBox x:Name="ProjectSelector" Width="210" Margin="0,0,12,0" SelectionChanged="ProjectSelector_SelectionChanged" ToolTip="切换当前项目"/>
                     <Button Content="+ 新建/注册项目" Padding="10,4" Margin="0,0,12,0" Click="BtnQuickAddProject_Click"/>
                     <Border x:Name="DemoBannerBadge" Background="#2E224A" BorderBrush="{StaticResource DemoBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,8,0" Visibility="Collapsed">
@@ -151,7 +152,7 @@
                                                             <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
                                                         </ControlTemplate>
                                                     </Button.Template>
-                                                    <Border Background="{Binding CardBg}" BorderBrush="{Binding CardBorder}" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                                                    <Border Background="{Binding CardBg}" BorderBrush="{Binding CardBorder}" BorderThickness="{Binding CardBorderThick}" CornerRadius="6" Padding="10,8">
                                                         <DockPanel>
                                                             <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="16" Background="{Binding AvatarBg}" Margin="0,0,9,0">
                                                                 <TextBlock Text="{Binding Initials}" FontSize="12" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>

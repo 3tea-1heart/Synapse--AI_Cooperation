@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Synapse.Desktop</RootNamespace>
     <AssemblyName>Synapse</AssemblyName>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <ApplicationTitle>Synapse · 突触</ApplicationTitle>
   </PropertyGroup>
   <ItemGroup>

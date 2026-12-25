@@ -57,6 +57,7 @@ public partial class MainWindow : Window
         TxtActiveAgentTitle.Text = "WorkBuddy";
         TxtActiveModelPill.Text = "kimi-k3.2-flash";
         BtnCockpitSend.Content = "发送给 WorkBuddy";
+        SwitchView("workspace");
         LoadWorkspaceMessages();
 
         Loaded += async (_, _) =>
@@ -93,8 +94,25 @@ public partial class MainWindow : Window
         foreach (var nb in new[] { NavWorkspace, NavBoard, NavFeed, NavQuota, NavSettings })
         {
             var active = Equals(nb.Tag, tag);
-            nb.Foreground = active ? new SolidColorBrush(Color.FromRgb(199, 210, 254)) : (Brush)FindResource("TextMuted");
+            nb.Foreground = active ? new SolidColorBrush(Color.FromRgb(230, 233, 240)) : (Brush)FindResource("TextMuted");
+            nb.Background = active ? new SolidColorBrush(Color.FromRgb(35, 40, 56)) : Brushes.Transparent;
+            nb.BorderBrush = active ? new SolidColorBrush(Color.FromRgb(94, 106, 210)) : Brushes.Transparent;
             nb.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            switch (e.Key)
+            {
+                case Key.D1: SwitchView("workspace"); e.Handled = true; break;
+                case Key.D2: SwitchView("board"); e.Handled = true; break;
+                case Key.D3: SwitchView("feed"); e.Handled = true; break;
+                case Key.D4: SwitchView("quota"); e.Handled = true; break;
+                case Key.D5: SwitchView("settings"); e.Handled = true; break;
+            }
         }
     }
 
@@ -372,8 +390,9 @@ public partial class MainWindow : Window
                 SubLine = subLine,
                 DotBrush = dotBrush,
                 AvatarBg = new SolidColorBrush(avatarHex),
-                CardBg = isSel ? new SolidColorBrush(Color.FromRgb(30, 41, 66)) : new SolidColorBrush(Color.FromRgb(23, 28, 39)),
-                CardBorder = isSel ? new SolidColorBrush(Color.FromRgb(91, 141, 239)) : new SolidColorBrush(Color.FromRgb(36, 44, 60))
+                CardBg = isSel ? new SolidColorBrush(Color.FromRgb(35, 40, 56)) : new SolidColorBrush(Color.FromRgb(20, 23, 28)),
+                CardBorder = isSel ? new SolidColorBrush(Color.FromRgb(94, 106, 210)) : new SolidColorBrush(Color.FromRgb(42, 47, 58)),
+                CardBorderThick = isSel ? new Thickness(2, 1, 1, 1) : new Thickness(1)
             });
         }
 
@@ -411,7 +430,7 @@ public partial class MainWindow : Window
             else if (cur.AdapterId == "dsh-acp")
             {
                 QuotaAlertCard.Visibility = Visibility.Visible;
-                TxtQuotaAlert.Text = "提示：DSH ACP 已连通，但默认 deepseek-official API Key 失效 (401)，且 deepseek-account 余额不足 (Insufficient Balance)。可在模型里查看切换，或使用 WorkBuddy 免费模型 hy4.1-flash。";
+                TxtQuotaAlert.Text = "提示：DSH 的 desktop profile（Gemini-4-Helium）由桌面客户端独占；独立的 acp profile 未安装 Gemini 插件，自带的 DeepSeek Key 失效且账户余额为 0。请切到 WorkBuddy (hy4.1-flash 免费 / kimi-k3.2-flash) 或将 Synapse Bridge MCP 接入 DSH 桌面端。";
             }
             else if (cur.AdapterId == "doubao-manual")
             {
