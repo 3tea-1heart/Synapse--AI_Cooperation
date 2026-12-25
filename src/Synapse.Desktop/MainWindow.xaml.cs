@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private string? _selectedProjectId;
     private string _activeAdapterId = "workbuddy-acp";
     private string _currentChannel = "";
+    private bool _filterToActiveAgent = false;
     private bool _isInitializing = true;
     private CancellationTokenSource? _activeRunCts;
     private string? _lastAiReplyText;
@@ -127,6 +128,14 @@ public partial class MainWindow : Window
         BtnCockpitSend.Content = $"发送给 {shortName}";
 
         RefreshRosterAndHeader();
+        if (_filterToActiveAgent) LoadWorkspaceMessages();
+    }
+
+    private void BtnToggleScopeFilter_Click(object sender, RoutedEventArgs e)
+    {
+        _filterToActiveAgent = !_filterToActiveAgent;
+        BtnToggleScopeFilter.Content = _filterToActiveAgent ? "显示：当前AI" : "显示：全队";
+        LoadWorkspaceMessages();
     }
 
     private void CmbCockpitModel_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -447,6 +456,15 @@ public partial class MainWindow : Window
 
         var msgs = _service.Store.ListMessages(_selectedProjectId, null, 0, 80)
             .Where(m => m.Message.Channel is "cockpit" or "review" or "handoff")
+            .Where(m =>
+            {
+                if (!_filterToActiveAgent) return true;
+                var cur = _registry.Get(_activeAdapterId);
+                if (cur is null) return true;
+                var aid = $"agent-{cur.HarnessId}";
+                return string.Equals(m.Message.SenderId, aid, StringComparison.OrdinalIgnoreCase)
+                       || string.Equals(m.Message.RecipientId, aid, StringComparison.OrdinalIgnoreCase);
+            })
             .TakeLast(40)
             .ToList();
 
@@ -593,11 +611,17 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(_lastAiReplyText)) { Clipboard.SetText(_lastAiReplyText); TxtCockpitRunStatus.Text = "已复制回复"; }
     }
 
-    private void BtnHandoffLastReply_Click(object sender, RoutedEventArgs e)
+    private async void BtnHandoffLastReply_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedProjectId is null || string.IsNullOrWhiteSpace(_lastAiReplyText)) return;
+        var sourceName = FeedbackExtractor.ShortAgentName(_lastAiSender ?? "ai");
         _service.PostMessage(_selectedProjectId, "handoff", _lastAiSender ?? "ai", _lastAiReplyText, source: "workspace-handoff", isDemo: _service.Settings.DemoModeEnabled);
-        TxtCockpitRunStatus.Text = "✓ 已发往「AI 动态 · 任务交接」，供其他 AI 复核";
+        // Smart handoff: jump straight to peer AI with independent review prompt pre-filled!
+        var targetAdapter = _activeAdapterId == "workbuddy-acp" ? "codex-rpc" : "workbuddy-acp";
+        await SelectAdapterAsync(targetAdapter);
+        var targetName = FeedbackExtractor.ShortAgentName(_registry.Get(targetAdapter)?.HarnessId is string h ? $"agent-{h}" : "ai");
+        TxtCockpitPrompt.Text = $"请作为独立审查员复核以下来自 {sourceName} 的反馈，指出是否赞同、遗漏的风险，并给出可执行建议：\n\n{_lastAiReplyText}";
+        TxtCockpitRunStatus.Text = $"✓ 已记入任务交接并切换到 {targetName}，确认后点发送即可复核";
         RefreshLiveFeedAndWaiting();
     }
 

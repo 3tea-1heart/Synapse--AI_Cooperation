@@ -429,9 +429,52 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
         if (proc is null) return new AdapterRunResult(false, null, null, "无法启动 ACP 进程", "spawn_failed");
 
         string? sessionId = request.SessionId;
+        var stderrTail = new Queue<string>();
+        var stderrGate = new object();
+        var stderrTask = Task.Run(async () =>
+        {
+            try
+            {
+                string? errLine;
+                while ((errLine = await proc.StandardError.ReadLineAsync()) is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(errLine)) continue;
+                    lock (stderrGate)
+                    {
+                        stderrTail.Enqueue(PathSecurity.RedactSecrets(errLine));
+                        while (stderrTail.Count > 8) stderrTail.Dequeue();
+                    }
+                }
+            }
+            catch { }
+        });
+        string GetStderrSummary()
+        {
+            lock (stderrGate) return stderrTail.Count == 0 ? "" : " | stderr: " + string.Join(" / ", stderrTail);
+        }
         try
         {
-            using var reg = ct.Register(() => SafeProcessLauncher.KillProcessTreeSafe(proc));
+            using var reg = ct.Register(() =>
+            {
+                // Graceful ACP session/cancel notification before killing process tree
+                if (!string.IsNullOrEmpty(sessionId))
+                {
+                    try
+                    {
+                        var cancelMsg = JsonSerializer.Serialize(new
+                        {
+                            jsonrpc = "2.0",
+                            method = "session/cancel",
+                            @params = new { sessionId }
+                        });
+                        proc.StandardInput.WriteLine(cancelMsg);
+                        proc.StandardInput.Flush();
+                        proc.WaitForExit(400);
+                    }
+                    catch { }
+                }
+                SafeProcessLauncher.KillProcessTreeSafe(proc);
+            });
             await proc.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
             {
                 jsonrpc = "2.0",
@@ -536,7 +579,8 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                     return new AdapterRunResult(false, null, sessionId, msg, "acp_error");
                 }
             }
-            return new AdapterRunResult(false, proc.HasExited ? proc.ExitCode : null, sessionId, "ACP 流意外结束", "stream_closed");
+            try { await Task.WhenAny(stderrTask, Task.Delay(300)); } catch { }
+            return new AdapterRunResult(false, proc.HasExited ? proc.ExitCode : null, sessionId, "ACP 流意外结束" + GetStderrSummary(), "stream_closed");
         }
         catch (OperationCanceledException)
         {

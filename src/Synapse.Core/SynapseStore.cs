@@ -671,7 +671,7 @@ public sealed class SynapseStore : IDisposable
         }
     }
 
-    public bool UpdateTaskState(string taskId, TaskState newState, string? reason, int expectedVersion, string? workspacePath = null, string? assignedAgentId = null, string? dispatchRationale = null, bool incrementRework = false)
+    public bool UpdateTaskState(string taskId, TaskState newState, string? reason, int expectedVersion, string? workspacePath = null, string? assignedAgentId = null, string? dispatchRationale = null, bool incrementRework = false, string? requiredLeaseOwnerAgentId = null)
     {
         lock (_gate)
         {
@@ -679,6 +679,14 @@ public sealed class SynapseStore : IDisposable
             var current = GetTaskCore(taskId, tx);
             if (current is null) return false;
             if (current.Version != expectedVersion) return false;
+            if (!string.IsNullOrEmpty(requiredLeaseOwnerAgentId))
+            {
+                // Prevent stale/unauthorized worker from overwriting another holder's leased task!
+                if (!string.Equals(current.ClaimedByAgentId, requiredLeaseOwnerAgentId, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                if (current.LeaseExpiresAtUtc.HasValue && current.LeaseExpiresAtUtc.Value <= DateTimeOffset.UtcNow)
+                    return false;
+            }
             TaskStateMachine.EnsureTransition(current.State, newState);
 
             using var cmd = _conn.CreateCommand();
@@ -695,7 +703,8 @@ public sealed class SynapseStore : IDisposable
                   claimed_by_agent_id = CASE WHEN $clearClaim = 1 THEN NULL ELSE claimed_by_agent_id END,
                   lease_expires_at_utc = CASE WHEN $clearClaim = 1 THEN NULL ELSE lease_expires_at_utc END,
                   updated_at_utc = $ts
-                WHERE task_id = $id AND version = $ver;
+                WHERE task_id = $id AND version = $ver
+                  AND ($owner IS NULL OR claimed_by_agent_id = $owner);
                 """;
             var clearClaim = newState is TaskState.Ready or TaskState.Queued or TaskState.Cancelled or TaskState.Failed or TaskState.Accepted or TaskState.Merged or TaskState.Published or TaskState.InterruptedUnknown ? 1 : 0;
             cmd.Parameters.AddWithValue("$state", newState.ToString());
@@ -708,6 +717,7 @@ public sealed class SynapseStore : IDisposable
             cmd.Parameters.AddWithValue("$ts", FormatTs(DateTimeOffset.UtcNow));
             cmd.Parameters.AddWithValue("$id", taskId);
             cmd.Parameters.AddWithValue("$ver", expectedVersion);
+            cmd.Parameters.AddWithValue("$owner", (object?)requiredLeaseOwnerAgentId ?? DBNull.Value);
             var rows = cmd.ExecuteNonQuery();
             tx.Commit();
             return rows == 1;
@@ -751,7 +761,8 @@ public sealed class SynapseStore : IDisposable
                     lease_expires_at_utc = $lease,
                     version = version + 1,
                     updated_at_utc = $now
-                WHERE task_id = $id AND version = $ver;
+                WHERE task_id = $id AND version = $ver
+                  AND state IN ('Queued', 'Ready', 'ChangesRequested');
                 """;
             cmd.Parameters.AddWithValue("$reason", $"由 {agentId} 原子认领");
             cmd.Parameters.AddWithValue("$agent", agentId);

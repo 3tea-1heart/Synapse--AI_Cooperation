@@ -316,6 +316,32 @@ public sealed class SynapseTests : IDisposable
     }
 
     [Fact]
+    public void LeaseOwner_AndZombieClaimGuard_PreventStaleWriteback()
+    {
+        using var svc = CreateTempService("lease-guard");
+        var repo = InitTempGitRepo("repo-lease");
+        var proj = svc.RegisterProject("LeaseProj", repo);
+        var t = svc.CreateTask(proj.ProjectId, "Leased Task", "g", "a");
+
+        var c1 = svc.ClaimTask(t.TaskId, "worker-a", t.Version);
+        Assert.True(c1.Success);
+
+        // Wrong lease owner cannot mutate task state even with matching version!
+        Assert.False(svc.Store.UpdateTaskState(t.TaskId, TaskState.Running, "hijack", c1.Task!.Version, requiredLeaseOwnerAgentId: "worker-b"));
+        Assert.Equal(TaskState.Claimed, svc.Store.GetTask(t.TaskId)!.State);
+
+        // Correct lease owner succeeds
+        Assert.True(svc.Store.UpdateTaskState(t.TaskId, TaskState.Running, "ok", c1.Task!.Version, requiredLeaseOwnerAgentId: "worker-a"));
+
+        // Stale/completed task cannot be zombie-reclaimed
+        var running = svc.Store.GetTask(t.TaskId)!;
+        Assert.True(svc.Store.UpdateTaskState(t.TaskId, TaskState.Failed, "fail", running.Version, requiredLeaseOwnerAgentId: "worker-a"));
+        var failed = svc.Store.GetTask(t.TaskId)!;
+        var zombie = svc.ClaimTask(t.TaskId, "worker-b", failed.Version);
+        Assert.False(zombie.Success);
+    }
+
+    [Fact]
     public async Task LiveAdapters_WrongPathReturnsNotInstalled_AndCodexDshProbeSafely()
     {
         var codex = new CodexRpcAdapter();
