@@ -1,0 +1,46 @@
+# Synapse · Harness 适配器能力矩阵与 Phase 0 实测报告
+
+- 探测时间：2026-12-26（Asia/Shanghai）
+- 运行环境：Windows x64，`Git 2.48.1.windows.1`、`Node v24.14.1`、`npm 11.11.0`、`uv 0.10.9`、`.NET SDK 8.0.419`、`Python 3.11`（`PATH` 可用）
+- 探测原则：**零模型推理、零账号密钥读取、零配置修改、不读取私有 session DB**；仅执行只读路径发现、`--version`/`--help`、JSON Schema 生成与最小 `initialize` / 只读额度握手。
+- 脱敏说明：所有用户邮箱、userId、accountId 均已脱敏，不写入仓库、日志或文档。
+
+## 1. 本机实测总表
+
+| Harness | 探测路径 / 版本 | 本机状态 | 推荐标准协议 | 实测证据等级 | 额度读取能力 | 缺口与说明 |
+|---|---|---|---|---|---|---|
+| **Codex** | `C:\Users\VICTUS\AppData\Local\OpenAI\Codex\bin\d4f3af0af09861c7\codex.exe` (`codex-cli 0.180.0-alpha.5.1`) | 运行中 / **可连接** | `app-server --listen stdio://`（优先）；`exec --json`（后备） | **已实测握手 + 已实测只读额度接口** | **Official API (`account/rateLimits/read`)** | 已生成 335 份官方 JSON Schema。实测返回 `chatgpt / plus`（脱敏）、`ordinaryUsageAllowed=true`、primary 300 分钟窗口与 secondary 10080 分钟窗口 `usedPercent` 与 `resetsAt`、credits 余额。**禁止硬编码哈希版本目录**；Synapse 通过目录扫描动态定位最新 `codex.exe`。真实任务推理需用户显式授权预算。 |
+| **DSH (DeepSeek Harness)** | `E:\deepseek\resources\runtime\cli\bin\dsh.cmd` (`0.3.0-rc.5`) | 运行中 / **可连接** | ACP v1 stdio：`dsh --profile acp`（优先）；`dsh --profile headless --json --session-id`（后备） | **已实测 ACP v1 握手** | **未知 / 无公开余额接口** | 实测 `initialize` 返回 `protocolVersion: 1`、`agentInfo: deepseek-harness-acp 0.0.1`、`mcpCapabilities: { http: true }`、`sessionCapabilities: { close, list, resume }`、`authMethods: []`。成本取决于用户配置的 provider/账号；Synapse 中额度默认标注“未知”，支持手动预算限制。 |
+| **Antigravity** | `C:\Users\VICTUS\AppData\Local\Programs\Antigravity\Antigravity.exe` (`2.43.1.0`) | 桌面客户端已安装 / **独立 CLI 缺失** | 官方 `agy acp` / `agy -p --output-format stream-json` | **仅桌面可执行探测**（`resources\bin` 下仅发现 `agy-desktop-helper.exe`、`agy-desktop-rtc.exe`） | 未知 | 桌面版存在，但 PATH 与默认目录均未发现独立 `agy` CLI。Synapse 已预置配置化 ACP/JSONL 适配器模板；用户安装官方 `agy` CLI 并登录后即可在“设置与诊断”重探启用。 |
+| **WorkBuddy** | `E:\WorkBuddy\versions\5.13.2` (`WorkBuddy-app.exe 5.13.2`) | 桌面客户端已安装 / **独立 CLI 不可用** | 官方独立包 `@tencent-ai/codebuddy-code`（ACP 或 `-p stream-json`） | **仅本地探测，包内 CLI 不可直接用于自动化** | 观察消耗（`usage_update` 去重），无公开余额 API | `resources\app.asar.unpacked\cli\dist` 下仅存在 `codebuddy-lite-wb.mjs`，而 `bin\codebuddy` 期望 `../dist/codebuddy`。严禁修改厂商 `app.asar` 冒充独立 CLI。Synapse 已提供去重 usage parser 与配置化入口。 |
+| **TRAE CN** | `E:\Trae CN\Trae CN\bin\trae-cn.cmd` (`Trae CN 3.4.44`, base `1.107.1`) | 桌面 IDE 已安装 / **独立 CLI 缺失** | 官方独立 `traecli acp serve` / `traecli exec --json`；IDE MCP 被动接入 | **IDE 启动/MCP 能力已证实；无本地 Agent prompt 命令** | 未知 | `trae-cn.cmd` 仅支持打开目录/窗口模式/diff/merge/扩展/MCP，不提供非交互 prompt/stream 接口。未安装 `traecli` 时降级为 MCP-only / Manual 协作模式。 |
+| **豆包 (Doubao)** | `E:\doubao\app\Doubao.exe` (`147.0.7727.149`) | 运行中 / **不支持主动本地 API** | Manual / MCP-only；或用户另行授权火山方舟 HTTP API | **仅进程与 DLL 探测**（存在 `mcp_helper.dll`，非本地 prompt API） | 未知（桌面权益与方舟 API 计费分离） | 消费级桌面端无已证实的本地程序化发送任务接口。**严禁**将 DLL 存在误标为可调用接口，严禁抓包、读 cookies 或逆向私有 IPC。Synapse 如实显示“桌面客户端运行中 / 主动控制未接入（状态未知）”。 |
+| **OpenCode** | 未安装 | **未安装** | 官方 `opencode acp` / `opencode run` | 未探测到可执行文件 | 取决于配置的 provider | Synapse 已预置配置化 ACP / JSONL 模板，用户安装后指定路径即可重探。 |
+| **MockAdapter (内置)** | 进程内合成适配器 | **仅用于测试与演示模式** | 内存事件总线（确定性 fixture） | 已实现并通过自动化测试 | 合成（带醒目 `[DEMO]` 标签） | 严格与真实适配器隔离；真实统计中永不混入 Mock 账户或额度。 |
+
+## 2. 协议握手摘要（脱敏原始证据）
+
+### 2.1 Codex `app-server --listen stdio://`
+- 协议特点：stdio JSONL，Codex wire 可省略 `"jsonrpc":"2.0"` 字段。
+- 请求：`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"synapse-probe","title":"Synapse Probe","version":"0.1.0"},"capabilities":{"experimentalApi":true}}}`
+- 响应关键字段：`userAgent: "synapse-probe/0.180.0-alpha.5.1 (Windows 10.0.22621; x86_64)..."`, `platformOs: "windows"`
+- 后续通知：`initialized` -> 调用 `account/read` 与 `account/rateLimits/read`
+- `account/rateLimits/read` 关键字段（时间与数值为实测快照，敏感 ID 已移除）：
+  - `ordinaryUsageAllowed`: `true`
+  - `rateLimits.limitId`: `"codex"`
+  - `rateLimits.planType`: `"plus"`
+  - `rateLimits.primary`: `{ usedPercent: 93, windowDurationMins: 300, resetsAt: <unix_ts> }`（剩余 7% 为推导值）
+  - `rateLimits.secondary`: `{ usedPercent: 71, windowDurationMins: 10080, resetsAt: <unix_ts> }`（剩余 29% 为推导值）
+  - `rateLimits.credits`: `{ hasCredits: false, unlimited: false, balance: "0" }`
+- 关键任务控制方法（来自本版生成 Schema）：`thread/start`, `turn/start` (`required: ["input","threadId"]`), `turn/interrupt` (`required: ["threadId","turnId"]`), `turn/steer`。
+
+### 2.2 DSH `--profile acp`
+- 协议特点：标准 ACP v1 stdio JSON-RPC 2.0。
+- 请求：`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"synapse-probe","title":"Synapse Probe","version":"0.1.0"}}}`
+- 响应：`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"deepseek-harness-acp","version":"0.0.1"},"agentCapabilities":{"mcpCapabilities":{"http":true},"promptCapabilities":{"image":false,"audio":false,"embeddedContext":false},"sessionCapabilities":{"close":{},"list":{},"resume":{}}},"authMethods":[]}}`
+
+### 2.3 安全与边界确认
+- 未触碰 `Afterimage`、`Sleeve_Garden`、`数学` 等其他用户项目。
+- 注：路径 `E:\Users\VICTUS\Documents\ChatGPT\图像处理网站（Afterimage）` 按字面检测为不存在（可能目录名有差异），Synapse 不主动扫描父目录，由用户通过文件夹选择器显式注册。
+- 未读取 `.codex` / `.dsh` / `WorkBuddy` / `TRAE` 的账号文件、cookies 或历史会话数据库。
+- 未执行任何真实模型推理。
