@@ -70,7 +70,15 @@ public static class Program
                     if (token.ProjectId != "*" && !string.Equals(token.ProjectId, pid, StringComparison.OrdinalIgnoreCase))
                         throw new UnauthorizedAccessException("跨项目发帖被拒绝");
                     var res = service.PostMessage(pid, GetArg(args, "--channel") ?? "discussion", token.AgentId, GetArg(args, "--text") ?? "", source: "cli");
-                    Console.WriteLine(JsonSerializer.Serialize(res));
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        sent = res.Sent,
+                        note = res.Note,
+                        messageId = res.Message?.MessageId,
+                        channel = res.Message?.Channel,
+                        senderId = res.Message?.SenderId,
+                        createdAtUtc = res.Message?.CreatedAtUtc
+                    }));
                     return res.Sent ? 0 : 2;
                 }
                 case "inbox":

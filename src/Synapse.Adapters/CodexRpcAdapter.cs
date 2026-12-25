@@ -345,7 +345,8 @@ public sealed class CodexRpcAdapter : IHarnessAdapter
                                     cwd = request.WorkspacePath,
                                     sandbox = request.ReadOnlySandbox ? "read-only" : "workspace-write",
                                     approvalPolicy = "on-request",
-                                    model = request.ModelName
+                                    model = request.ModelName,
+                                    ephemeral = true
                                 }
                             }, ct);
                         }
@@ -373,14 +374,27 @@ public sealed class CodexRpcAdapter : IHarnessAdapter
                         await onEvent(MakeEvent(request, EventKind.PermissionRequest, threadId, $"Codex 请求人工审批: {method}", line));
                         return new AdapterRunResult(false, null, threadId, $"等待人工审批: {method}", "approval_required");
                     }
+                    if (method == "item/agentMessage/delta" && root.TryGetProperty("params", out var dp) && dp.TryGetProperty("delta", out var dTxt))
+                    {
+                        await onEvent(MakeEvent(request, EventKind.MessageDelta, threadId, dTxt.GetString() ?? "", line));
+                        continue;
+                    }
+                    if (method == "item/completed" && root.TryGetProperty("params", out var cp) && cp.TryGetProperty("item", out var item)
+                        && item.TryGetProperty("type", out var it) && it.GetString() == "agentMessage")
+                    {
+                        var txt = item.TryGetProperty("text", out var tx) ? tx.GetString() ?? "Codex 回复完成" : "Codex 回复完成";
+                        await onEvent(MakeEvent(request, EventKind.Progress, threadId, txt, line));
+                        continue;
+                    }
+                    if (method == "account/rateLimits/updated")
+                    {
+                        await onEvent(MakeEvent(request, EventKind.Usage, threadId, "Codex 额度窗口已更新", line));
+                        continue;
+                    }
                     if (method == "turn/completed")
                     {
                         await onEvent(MakeEvent(request, EventKind.Finished, threadId, "Codex turn 已完成", line));
                         return new AdapterRunResult(true, 0, threadId, "Codex turn 完成", null);
-                    }
-                    if (method.Contains("delta", StringComparison.OrdinalIgnoreCase))
-                    {
-                        await onEvent(MakeEvent(request, EventKind.MessageDelta, threadId, "收到模型输出增量", line));
                     }
                 }
             }

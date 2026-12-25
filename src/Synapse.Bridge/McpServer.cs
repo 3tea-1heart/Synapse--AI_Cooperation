@@ -72,7 +72,7 @@ public sealed class McpServer
             "project_snapshot" => HandleProjectSnapshot(ReqStr(args, "projectId")),
             "list_tasks" => HandleListTasks(ReqStr(args, "projectId")),
             "get_task" => HandleGetTask(ReqStr(args, "taskId")),
-            "claim_task" => _service.ClaimTask(ReqStr(args, "taskId"), sender, ReqInt(args, "expectedVersion")),
+            "claim_task" => FormatClaimResult(_service.ClaimTask(ReqStr(args, "taskId"), sender, ReqInt(args, "expectedVersion"))),
             "post_message" => HandlePostMessage(args, sender),
             "send_direct" => HandleSendDirect(args, sender),
             "read_inbox" => HandleReadInbox(args, sender),
@@ -149,8 +149,8 @@ public sealed class McpServer
             ? m.EnumerateArray().Select(x => x.GetString() ?? "").Where(s => !string.IsNullOrEmpty(s)).ToList()
             : null;
         var hop = args.TryGetProperty("hopCount", out var h) && h.TryGetInt32(out var hi) ? hi : 0;
-        return _service.PostMessage(pid, OptStr(args, "channel") ?? "discussion", sender, ReqStr(args, "text"),
-            taskId: OptStr(args, "taskId"), replyToMessageId: OptStr(args, "replyTo"), mentions: mentions, source: "mcp", hopCount: hop);
+        return FormatPostResult(_service.PostMessage(pid, OptStr(args, "channel") ?? "discussion", sender, ReqStr(args, "text"),
+            taskId: OptStr(args, "taskId"), replyToMessageId: OptStr(args, "replyTo"), mentions: mentions, source: "mcp", hopCount: hop));
     }
 
     private object HandleSendDirect(JsonElement args, string sender)
@@ -159,8 +159,25 @@ public sealed class McpServer
         var pid = EnsureProjectAllowed(OptStr(args, "projectId") ?? (taskId is not null ? GetTaskProject(taskId) : _token.ProjectId));
         var recipient = ReqStr(args, "recipient");
         var hop = args.TryGetProperty("hopCount", out var h) && h.TryGetInt32(out var hi) ? hi : 0;
-        return _service.PostMessage(pid, "direct", sender, ReqStr(args, "text"), recipientId: recipient, taskId: taskId, mentions: [recipient], source: "mcp", hopCount: hop);
+        return FormatPostResult(_service.PostMessage(pid, "direct", sender, ReqStr(args, "text"), recipientId: recipient, taskId: taskId, mentions: [recipient], source: "mcp", hopCount: hop));
     }
+
+    private static object FormatClaimResult((bool Success, string? Error, TaskRecord? Task) res) => new
+    {
+        success = res.Success,
+        error = res.Error,
+        task = res.Task is null ? null : new { res.Task.TaskId, res.Task.Title, state = res.Task.State.ToString(), res.Task.Version, res.Task.ClaimedByAgentId, res.Task.LeaseExpiresAtUtc }
+    };
+
+    private static object FormatPostResult((bool Sent, MessageRecord? Message, string? Note) res) => new
+    {
+        sent = res.Sent,
+        note = res.Note,
+        messageId = res.Message?.MessageId,
+        channel = res.Message?.Channel,
+        senderId = res.Message?.SenderId,
+        createdAtUtc = res.Message?.CreatedAtUtc
+    };
 
     private object HandleReadInbox(JsonElement args, string sender)
     {

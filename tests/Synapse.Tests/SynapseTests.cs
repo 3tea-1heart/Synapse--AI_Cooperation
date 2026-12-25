@@ -257,6 +257,14 @@ public sealed class SynapseTests : IDisposable
             @params = new { name = "post_message", arguments = new { projectId = pA.ProjectId, channel = "discussion", text = "hello from alpha" } }
         }));
         Assert.DoesNotContain("\"error\"", postA);
+        Assert.Contains("true", postA);
+        using (var postADoc = JsonDocument.Parse(postA))
+        {
+            var innerText = postADoc.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
+            using var inner = JsonDocument.Parse(innerText);
+            Assert.True(inner.RootElement.GetProperty("sent").GetBoolean());
+            Assert.Equal("agent-alpha", inner.RootElement.GetProperty("senderId").GetString());
+        }
         Assert.Equal("agent-alpha", svc.Store.ListMessages(pA.ProjectId)[0].Message.SenderId);
 
         // Denied cross-project access into ProjectB!
