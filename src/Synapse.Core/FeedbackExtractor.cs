@@ -34,12 +34,13 @@ public static partial class FeedbackExtractor
             var line = rawLine.Trim();
             if (line.Length < 6) continue;
 
+            // Only extract EXPLICIT structured tags so plain version bullets (- v0.1: ...) never spam noisy chips!
             FeedbackKind? kind = null;
-            if (line.Contains("【风险】", StringComparison.Ordinal) || line.Contains("风险：", StringComparison.Ordinal) || line.Contains("警惕", StringComparison.Ordinal))
+            if (line.Contains("【风险】", StringComparison.Ordinal) || line.Contains("风险：", StringComparison.Ordinal))
                 kind = FeedbackKind.Risk;
-            else if (line.Contains("【需协作】", StringComparison.Ordinal) || line.Contains("交接", StringComparison.Ordinal) || line.Contains("复核", StringComparison.Ordinal))
+            else if (line.Contains("【需协作】", StringComparison.Ordinal) || line.Contains("【协作】", StringComparison.Ordinal))
                 kind = FeedbackKind.Collaboration;
-            else if (line.Contains("【建议】", StringComparison.Ordinal) || line.Contains("建议：", StringComparison.Ordinal) || NumberedItemRegex().IsMatch(line))
+            else if (line.Contains("【建议】", StringComparison.Ordinal) || line.Contains("建议：", StringComparison.Ordinal))
                 kind = FeedbackKind.Suggestion;
 
             if (kind is null) continue;

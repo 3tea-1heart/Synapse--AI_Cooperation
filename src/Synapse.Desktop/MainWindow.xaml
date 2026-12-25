@@ -42,7 +42,7 @@
                         <TextBlock Text="S" FontSize="16" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="Synapse" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
-                    <TextBlock Text="v0.5" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="6,3,14,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="v0.7" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="6,3,14,0" VerticalAlignment="Center"/>
                     <ComboBox x:Name="ProjectSelector" Width="210" Margin="0,0,12,0" SelectionChanged="ProjectSelector_SelectionChanged" ToolTip="切换当前项目"/>
                     <Button Content="+ 新建/注册项目" Padding="10,4" Margin="0,0,12,0" Click="BtnQuickAddProject_Click"/>
                     <Border x:Name="DemoBannerBadge" Background="#2E224A" BorderBrush="{StaticResource DemoBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,8,0" Visibility="Collapsed">
@@ -99,6 +99,7 @@
                         <Button x:Name="NavWorkspace" Content="工作台" Style="{StaticResource NavBtn}" Tag="workspace" Click="Nav_Click" FontWeight="SemiBold" Foreground="#C7D2FE"/>
                         <Button x:Name="NavBoard" Content="任务看板" Style="{StaticResource NavBtn}" Tag="board" Click="Nav_Click"/>
                         <Button x:Name="NavFeed" Content="AI 动态" Style="{StaticResource NavBtn}" Tag="feed" Click="Nav_Click"/>
+                        <Button x:Name="NavQuota" Content="额度与价格" Style="{StaticResource NavBtn}" Tag="quota" Click="Nav_Click"/>
                         <Button x:Name="NavSettings" Content="设置" Style="{StaticResource NavBtn}" Tag="settings" Click="Nav_Click"/>
                     </StackPanel>
                 </DockPanel>
@@ -178,9 +179,10 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="*" MinHeight="220"/>
+                            <RowDefinition Height="6"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="142" MinHeight="108" MaxHeight="340"/>
                         </Grid.RowDefinitions>
 
                         <!-- Friendly Active Agent Header -->
@@ -279,8 +281,11 @@
                             </Grid>
                         </Border>
 
+                        <!-- Draggable Splitter to Resize Input Composer! -->
+                        <GridSplitter Grid.Row="3" Height="6" HorizontalAlignment="Stretch" Background="Transparent" Cursor="SizeNS" ToolTip="上下拖动调整输入区高度"/>
+
                         <!-- Quick One-Click Follow-Up Actions -->
-                        <DockPanel Grid.Row="3" Margin="0,0,0,8">
+                        <DockPanel Grid.Row="4" Margin="0,0,0,6">
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                                 <Button Content="让另一 AI 复核" Padding="9,4" FontSize="11" Margin="0,0,6,0" Click="BtnHandoffLastReply_Click"/>
                                 <Button Content="采纳为任务" Padding="9,4" FontSize="11" Margin="0,0,6,0" Click="BtnTaskFromLastReply_Click"/>
@@ -290,14 +295,15 @@
                             <TextBlock x:Name="TxtCockpitRunStatus" Text="提示：Ctrl+Enter 快速发送 · 写讨论不消耗额度" Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center"/>
                         </DockPanel>
 
-                        <!-- Simple Big Composer -->
-                        <Border Grid.Row="4" Style="{StaticResource CardBorder}" Padding="10">
-                            <StackPanel>
-                                <WrapPanel Margin="0,0,0,6">
+                        <!-- Spacious Resizable Composer -->
+                        <Border Grid.Row="5" Style="{StaticResource CardBorder}" Padding="10">
+                            <DockPanel>
+                                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                                     <Button Content="帮我评审当前项目" Padding="8,3" FontSize="11" Margin="0,0,6,0" Tag="请只读评审当前项目，用【建议】【风险】【需协作】格式列出最关键的 3 条改进点。" Click="BtnQuickPrompt_Click"/>
                                     <Button Content="检查潜在 Bug" Padding="8,3" FontSize="11" Margin="0,0,6,0" Tag="请检查本项目最可能的并发、安全或崩溃隐患，用【风险】列出位置与修法。" Click="BtnQuickPrompt_Click"/>
                                     <Button Content="提下一步任务建议" Padding="8,3" FontSize="11" Margin="0,0,6,0" Tag="请给出 2–3 条可以立即并行分工的任务提案，标明【需协作】对象。" Click="BtnQuickPrompt_Click"/>
-                                    <Button Content="同步 Git 提交动态" Padding="8,3" FontSize="11" Click="BtnSyncGitCommits_Click"/>
+                                    <Button Content="同步 Git 提交" Padding="8,3" FontSize="11" Margin="0,0,6,0" Click="BtnSyncGitCommits_Click"/>
+                                    <Button Content="同步讨论板" Padding="8,3" FontSize="11" Click="BtnSyncDiscussionMd_Click"/>
                                 </WrapPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -305,15 +311,15 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="TxtCockpitPrompt" Height="64" AcceptsReturn="True" TextWrapping="Wrap"
+                                    <TextBox x:Name="TxtCockpitPrompt" MinHeight="68" AcceptsReturn="True" TextWrapping="Wrap"
                                              VerticalScrollBarVisibility="Auto" KeyDown="TxtCockpitPrompt_KeyDown"
-                                             Margin="0,0,10,0" FontSize="13"/>
+                                             Margin="0,0,10,0" FontSize="14" Padding="10,8"/>
                                     <Button x:Name="BtnCockpitSend" Grid.Column="1" Content="发送给 AI" Style="{StaticResource PrimaryBtn}"
-                                            MinWidth="116" Height="64" Margin="0,0,6,0" Click="BtnCockpitSend_Click"/>
+                                            MinWidth="122" Margin="0,0,6,0" Click="BtnCockpitSend_Click"/>
                                     <Button x:Name="BtnCockpitCancel" Grid.Column="2" Content="停止" Style="{StaticResource DangerBtn}"
-                                            Width="58" Height="64" IsEnabled="False" Click="BtnCockpitCancel_Click"/>
+                                            Width="60" IsEnabled="False" Click="BtnCockpitCancel_Click"/>
                                 </Grid>
-                            </StackPanel>
+                            </DockPanel>
                         </Border>
                     </Grid>
 
@@ -523,6 +529,57 @@
                         </Grid>
                     </Border>
                 </Grid>
+
+                <!-- ═══════════════════════════════════════════════════ -->
+                <!-- VIEW 3.5: QUOTA & TOKEN PRICING                     -->
+                <!-- ═══════════════════════════════════════════════════ -->
+                <ScrollViewer x:Name="PageQuota" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBase}" Padding="18,14">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Right" Content="刷新实时额度" Style="{StaticResource PrimaryBtn}" Click="BtnProbeAll_Click"/>
+                            <TextBlock Text="额度与 Token 消耗倍率（仅展示真实来源，不虚构余额）" Style="{StaticResource SectionTitle}" Margin="0"/>
+                        </DockPanel>
+                        <UniformGrid Columns="3" Margin="0,0,0,14">
+                            <Border Style="{StaticResource CardBorder}" Margin="0,0,10,0">
+                                <StackPanel>
+                                    <TextBlock Text="Codex 5h 窗口（官方推导）" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="TxtQuotaCodex5h" Text="未知" FontSize="26" FontWeight="Bold" Foreground="{StaticResource Accent}" Margin="0,4,0,2"/>
+                                    <TextBlock x:Name="TxtQuotaCodex5hReset" Text="重置时间：未知" Style="{StaticResource MutedText}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorder}" Margin="0,0,10,0">
+                                <StackPanel>
+                                    <TextBlock Text="Codex 7d 窗口（官方推导）" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="TxtQuotaCodex7d" Text="未知" FontSize="26" FontWeight="Bold" Foreground="{StaticResource OkBrush}" Margin="0,4,0,2"/>
+                                    <TextBlock x:Name="TxtQuotaCodex7dReset" Text="重置时间：未知" Style="{StaticResource MutedText}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorder}">
+                                <StackPanel>
+                                    <TextBlock Text="WorkBuddy 推荐省额度模型" Style="{StaticResource MutedText}"/>
+                                    <TextBlock Text="hy4.1-flash" FontSize="24" FontWeight="Bold" Foreground="#86EFAC" Margin="0,4,0,2"/>
+                                    <TextBlock Text="ACP 实测标注：x0.00 credits（免费）" Style="{StaticResource MutedText}"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <TextBlock Text="各 Harness 模型消耗倍率与可用状态参考表" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <ListView x:Name="PricingList" Height="420">
+                                    <ListView.View>
+                                        <GridView>
+                                            <GridViewColumn Header="Harness" Width="120" DisplayMemberBinding="{Binding Harness}"/>
+                                            <GridViewColumn Header="模型 ID" Width="280" DisplayMemberBinding="{Binding ModelId}"/>
+                                            <GridViewColumn Header="消耗倍率 / 计费方式" Width="220" DisplayMemberBinding="{Binding RateOrPrice}"/>
+                                            <GridViewColumn Header="数据来源" Width="150" DisplayMemberBinding="{Binding SourceLabel}"/>
+                                            <GridViewColumn Header="实测说明" Width="340" DisplayMemberBinding="{Binding StatusNote}"/>
+                                        </GridView>
+                                    </ListView.View>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
 
                 <!-- ═══════════════════════════════════════════════════ -->
                 <!-- VIEW 4: SETTINGS & ADAPTERS                         -->

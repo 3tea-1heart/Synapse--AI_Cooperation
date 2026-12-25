@@ -87,9 +87,10 @@ public partial class MainWindow : Window
         PageWorkspace.Visibility = tag == "workspace" ? Visibility.Visible : Visibility.Collapsed;
         PageBoard.Visibility = tag == "board" ? Visibility.Visible : Visibility.Collapsed;
         PageFeed.Visibility = tag == "feed" ? Visibility.Visible : Visibility.Collapsed;
+        PageQuota.Visibility = tag == "quota" ? Visibility.Visible : Visibility.Collapsed;
         PageSettings.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
 
-        foreach (var nb in new[] { NavWorkspace, NavBoard, NavFeed, NavSettings })
+        foreach (var nb in new[] { NavWorkspace, NavBoard, NavFeed, NavQuota, NavSettings })
         {
             var active = Equals(nb.Tag, tag);
             nb.Foreground = active ? new SolidColorBrush(Color.FromRgb(199, 210, 254)) : (Brush)FindResource("TextMuted");
@@ -272,6 +273,16 @@ public partial class MainWindow : Window
             Summary = d.BlockerReason is null ? d.Evidence : $"{d.BlockerReason}"
         }).ToList();
 
+        // Quota & Pricing View
+        PricingList.ItemsSource = PricingCatalog.GetAll();
+        var allQ = _service.Store.ListQuotas(includeDemo: false);
+        var q5 = allQ.FirstOrDefault(q => q.AccountId == "acc-codex-local" && q.LimitId.Contains("primary"));
+        var q7 = allQ.FirstOrDefault(q => q.AccountId == "acc-codex-local" && q.LimitId.Contains("secondary"));
+        TxtQuotaCodex5h.Text = q5?.Remaining is double r5 ? $"剩 {r5:0}%" : "未知";
+        TxtQuotaCodex5hReset.Text = q5?.ResetAtUtc is DateTimeOffset rs5 ? $"重置：{rs5.ToLocalTime():MM-dd HH:mm}" : "重置时间：未知";
+        TxtQuotaCodex7d.Text = q7?.Remaining is double r7 ? $"剩 {r7:0}%" : "未知";
+        TxtQuotaCodex7dReset.Text = q7?.ResetAtUtc is DateTimeOffset rs7 ? $"重置：{rs7.ToLocalTime():MM-dd HH:mm}" : "重置时间：未知";
+
         RefreshRosterAndHeader();
         RefreshLiveFeedAndWaiting();
     }
@@ -315,6 +326,7 @@ public partial class MainWindow : Window
             var dotColor = st switch
             {
                 ConnectionState.Connected when adapter.AdapterId == "trae-acp" => Color.FromRgb(245, 166, 35),
+                ConnectionState.Connected when adapter.AdapterId == "dsh-acp" => Color.FromRgb(245, 166, 35),
                 ConnectionState.Connected => Color.FromRgb(52, 199, 89),
                 ConnectionState.InstalledNotLoggedIn => Color.FromRgb(245, 166, 35),
                 ConnectionState.ProcessDetectedUnknown => Color.FromRgb(245, 166, 35),
@@ -326,7 +338,7 @@ public partial class MainWindow : Window
             {
                 "codex-rpc" => codex5h?.Remaining is double r ? $"5h 剩 {r:0}% · gpt-6.2-sol" : "gpt-6.2-sol · 官方 RPC",
                 "workbuddy-acp" => st == ConnectionState.Connected ? "在线 · kimi-k3.2-flash" : "点开输入 /login 登录",
-                "dsh-acp" => st == ConnectionState.Connected ? "在线 · ACP v1" : "DSH ACP",
+                "dsh-acp" => st == ConnectionState.Connected ? "ACP 连通 · Key/余额待修" : "DSH ACP",
                 "trae-acp" => st == ConnectionState.Connected ? "已登录 · 权益受限提示" : ToFriendlyConnZh(st),
                 "doubao-manual" => "无本地接口 · 仅桌面",
                 "mock" => "零额度演示模拟器",
@@ -395,6 +407,11 @@ public partial class MainWindow : Window
             {
                 QuotaAlertCard.Visibility = Visibility.Visible;
                 TxtQuotaAlert.Text = "提示：TRAE 已登录，但非会员账号会被服务端拦截 CLI 调用（code=1005）。可先用 WorkBuddy / DSH 协作。";
+            }
+            else if (cur.AdapterId == "dsh-acp")
+            {
+                QuotaAlertCard.Visibility = Visibility.Visible;
+                TxtQuotaAlert.Text = "提示：DSH ACP 已连通，但默认 deepseek-official API Key 失效 (401)，且 deepseek-account 余额不足 (Insufficient Balance)。可在模型里查看切换，或使用 WorkBuddy 免费模型 hy4.1-flash。";
             }
             else if (cur.AdapterId == "doubao-manual")
             {
@@ -610,11 +627,20 @@ public partial class MainWindow : Window
             _lastAiSender = agentId;
             _lastAiProjectId = proj.ProjectId;
 
-            if (!res.Succeeded && (finalText.Contains("401", StringComparison.OrdinalIgnoreCase) || finalText.Contains("Authentication required", StringComparison.OrdinalIgnoreCase)))
+            if (!res.Succeeded && (
+                finalText.Contains("401", StringComparison.OrdinalIgnoreCase) ||
+                finalText.Contains("Authentication required", StringComparison.OrdinalIgnoreCase) ||
+                finalText.Contains("Authentication Fails", StringComparison.OrdinalIgnoreCase) ||
+                finalText.Contains("Insufficient Balance", StringComparison.OrdinalIgnoreCase)))
             {
+                var isBal = finalText.Contains("Insufficient Balance", StringComparison.OrdinalIgnoreCase);
                 var exAgent = _service.Store.GetAgent(agentId);
                 if (exAgent is not null)
-                    _service.Store.UpsertAgent(exAgent with { ConnectionState = ConnectionState.InstalledNotLoggedIn, StatusDetail = "认证失效（401），请点击重新登录。" });
+                    _service.Store.UpsertAgent(exAgent with
+                    {
+                        ConnectionState = ConnectionState.InstalledNotLoggedIn,
+                        StatusDetail = isBal ? "余额不足（Insufficient Balance），请切换模型或充值。" : "认证失效（401），请重新登录或切换有效账号。"
+                    });
             }
 
             if (proj is not null)
@@ -649,6 +675,33 @@ public partial class MainWindow : Window
         if (_selectedProjectId is null || sender is not Button b || b.Tag is not string summary) return;
         _service.CreateTask(_selectedProjectId, summary.Length > 40 ? summary[..40] + "…" : summary, summary, "完成并通过测试与审查", budgetCap: 1, isDemo: _service.Settings.DemoModeEnabled);
         TxtCockpitRunStatus.Text = "✓ 已转化为看板任务！可去「任务看板」查看";
+    }
+
+    private void BtnSyncDiscussionMd_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedProjectId is null) { MessageBox.Show("请先选择项目。", "提示"); return; }
+        var proj = _service.Store.GetProject(_selectedProjectId);
+        if (proj is null) return;
+        var mdPath = Path.Combine(proj.RootPath, "DISCUSSION.md");
+        if (!File.Exists(mdPath))
+        {
+            MessageBox.Show($"未在项目根目录找到 DISCUSSION.md：\n{mdPath}", "提示");
+            return;
+        }
+        var raw = File.ReadAllText(mdPath, Encoding.UTF8);
+        var sections = raw.Split("\n### ", StringSplitOptions.RemoveEmptyEntries).Skip(1);
+        int added = 0;
+        foreach (var sec in sections)
+        {
+            var lines = sec.Split('\n', 2);
+            var header = lines[0].Trim();
+            var body = lines.Length > 1 ? lines[1].Trim() : "";
+            var r = _service.PostMessage(proj.ProjectId, "discussion", "board-md",
+                $"**{header}**\n{body}", source: "discussion-md", isDemo: proj.IsDemo);
+            if (r.Sent) added++;
+        }
+        RefreshLiveFeedAndWaiting();
+        TxtCockpitRunStatus.Text = added > 0 ? $"✓ 已从 DISCUSSION.md 同步 {added} 条讨论记录" : "DISCUSSION.md 已是最新";
     }
 
     private void BtnCopyLastReply_Click(object sender, RoutedEventArgs e)

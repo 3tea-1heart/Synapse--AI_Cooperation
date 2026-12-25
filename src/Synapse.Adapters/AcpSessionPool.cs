@@ -319,7 +319,7 @@ public sealed class AcpSessionPool : IDisposable
                         else if (id == 2 && root.TryGetProperty("result", out var res) && res.TryGetProperty("sessionId", out var sidEl))
                         {
                             SessionId = sidEl.GetString() ?? "";
-                            if (_setTraeModelOption && !string.IsNullOrEmpty(ModelName) && IsSafeModelSlug(ModelName))
+                            if (_setTraeModelOption && !string.IsNullOrEmpty(ModelName) && IsSafeConfigModelValue(ModelName))
                             {
                                 await SendJsonAsync(new
                                 {
@@ -466,6 +466,9 @@ public sealed class AcpSessionPool : IDisposable
 
         private static bool IsSafeModelSlug(string slug) =>
             slug.Length <= 80 && slug.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or '_' or '-' or '/');
+
+        private static bool IsSafeConfigModelValue(string val) =>
+            val.Length <= 120 && val.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or '_' or '-' or '/' or '[' or ']' or '"' or ',');
 
         public void Dispose()
         {

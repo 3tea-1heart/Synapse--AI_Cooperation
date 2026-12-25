@@ -58,7 +58,7 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
 
     public async Task<IReadOnlyList<string>> ListModelsAsync(string? executableOverride, CancellationToken ct = default)
     {
-        if (HarnessId is "workbuddy" or "trae")
+        if (HarnessId is "workbuddy" or "trae" or "dsh")
         {
             var exe = DiscoverExecutable(executableOverride);
             if (exe is not null)
@@ -132,8 +132,16 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                     && opt.TryGetProperty("options", out var opts) && opts.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var o in opts.EnumerateArray())
+                    {
                         if (o.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String)
                             list.Add(v.GetString()!);
+                        else if (o.TryGetProperty("options", out var nested) && nested.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var no in nested.EnumerateArray())
+                                if (no.TryGetProperty("value", out var nv) && nv.ValueKind == JsonValueKind.String)
+                                    list.Add(nv.GetString()!);
+                        }
+                    }
                 }
             }
         }
@@ -421,7 +429,7 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
         {
             return Pool.RunTurnAsync(
                 AdapterId, Protocol, exe, _acpArgs, _modelViaFlag, _modelViaConfig,
-                setTraeModelOption: HarnessId == "trae",
+                setTraeModelOption: HarnessId is "trae" or "dsh",
                 request, onEvent, ExtractAcpUpdateText, ExtractAcpErrorMessage, ct);
         }
         return RunAcpPromptAsync(exe, request, onEvent, ct);
