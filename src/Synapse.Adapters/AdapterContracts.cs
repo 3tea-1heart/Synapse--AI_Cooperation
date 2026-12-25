@@ -122,6 +122,7 @@ public static class SafeProcessLauncher
 public sealed class AdapterRegistry
 {
     private readonly Dictionary<string, IHarnessAdapter> _adapters = new(StringComparer.OrdinalIgnoreCase);
+    public AcpSessionPool SessionPool { get; } = new();
 
     public void Register(IHarnessAdapter adapter) => _adapters[adapter.AdapterId] = adapter;
 
@@ -131,15 +132,17 @@ public sealed class AdapterRegistry
     public IReadOnlyList<IHarnessAdapter> ListAll(bool includeDemo = true) =>
         _adapters.Values.Where(a => includeDemo || !a.IsDemo).ToList();
 
+    public void DisposePools() => SessionPool.Dispose();
+
     public static AdapterRegistry CreateDefault()
     {
         var reg = new AdapterRegistry();
         reg.Register(new CodexRpcAdapter());
-        reg.Register(AcpGenericAdapter.CreateDsh());
-        reg.Register(AcpGenericAdapter.CreateWorkBuddyCode());
-        reg.Register(AcpGenericAdapter.CreateTraeCli());
-        reg.Register(AcpGenericAdapter.CreateAntigravityCli());
-        reg.Register(AcpGenericAdapter.CreateOpenCode());
+        reg.Register(AcpGenericAdapter.CreateDsh().WithPool(reg.SessionPool));
+        reg.Register(AcpGenericAdapter.CreateWorkBuddyCode().WithPool(reg.SessionPool));
+        reg.Register(AcpGenericAdapter.CreateTraeCli().WithPool(reg.SessionPool));
+        reg.Register(AcpGenericAdapter.CreateAntigravityCli().WithPool(reg.SessionPool));
+        reg.Register(AcpGenericAdapter.CreateOpenCode().WithPool(reg.SessionPool));
         reg.Register(ManualMcpAdapter.CreateDoubao());
         reg.Register(new MockAdapter());
         return reg;

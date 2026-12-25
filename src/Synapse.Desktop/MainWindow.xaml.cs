@@ -69,6 +69,7 @@ public partial class MainWindow : Window
         {
             _syncTimer.Stop();
             foreach (var kv in _activeRuns) { try { kv.Value.Cancel(); } catch { } }
+            _registry.DisposePools();
             _service.Dispose();
         };
     }
@@ -381,7 +382,9 @@ public partial class MainWindow : Window
                 ? Visibility.Visible : Visibility.Collapsed;
             BtnOpenLoginTerminal.Content = curDisc?.ConnectionState == ConnectionState.InstalledNotLoggedIn ? "打开登录终端" : "重新登录";
 
-            TxtPreflightBar.Text = $"工作目录：{proj?.RootPath ?? "未注册"} · 任务范围：{task?.ScopeFilesJson ?? "整个项目"} · 协议：{cur.Protocol}";
+            var poolCount = _registry.SessionPool.GetStats().Count;
+            var poolTag = poolCount > 0 ? $" · 长驻会话：已预热 {poolCount} 个" : "";
+            TxtPreflightBar.Text = $"工作目录：{proj?.RootPath ?? "未注册"} · 任务范围：{task?.ScopeFilesJson ?? "整个项目"} · 协议：{cur.Protocol}{poolTag}";
 
             if (cur.AdapterId == "codex-rpc" && codex5h?.Remaining is double rem && rem <= 15)
             {

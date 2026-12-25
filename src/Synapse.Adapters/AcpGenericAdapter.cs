@@ -20,6 +20,13 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
     private readonly string? _loginCommand;
     private readonly bool _modelViaFlag;
     private readonly bool _modelViaConfig;
+    public AcpSessionPool? Pool { get; private set; }
+
+    public AcpGenericAdapter WithPool(AcpSessionPool pool)
+    {
+        Pool = pool;
+        return this;
+    }
 
     public AcpGenericAdapter(
         string adapterId,
@@ -409,6 +416,14 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
         var exe = DiscoverExecutable(request.ExecutableOverride);
         if (exe is null)
             return Task.FromResult(new AdapterRunResult(false, null, null, "独立 CLI 未安装", "not_installed"));
+        // Use warm persistent ACP session pool when attached (avoids cold starts & repeated OAuth reads!)
+        if (Pool is not null)
+        {
+            return Pool.RunTurnAsync(
+                AdapterId, Protocol, exe, _acpArgs, _modelViaFlag, _modelViaConfig,
+                setTraeModelOption: HarnessId == "trae",
+                request, onEvent, ExtractAcpUpdateText, ExtractAcpErrorMessage, ct);
+        }
         return RunAcpPromptAsync(exe, request, onEvent, ct);
     }
 
