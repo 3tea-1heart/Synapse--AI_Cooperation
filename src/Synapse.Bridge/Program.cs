@@ -14,7 +14,7 @@ public static class Program
         if (args.Length == 0 || args[0] is "-h" or "--help")
         {
             Console.WriteLine("""
-                Synapse.Bridge v0.1.0 — 本地有鉴权 MCP Server / CLI 桥接器
+                Synapse.Bridge v0.5.0 — 本地有鉴权 MCP Server / CLI 桥接器
 
                 用法:
                   Synapse.Bridge mcp --token <token> [--data-root <dir>]
@@ -27,7 +27,8 @@ public static class Program
 
         var mode = args[0].ToLowerInvariant();
         var dataRoot = GetArg(args, "--data-root");
-        using var service = new SynapseService(dataRoot);
+        // S01 fix: Bridge MUST NEVER act as coordinator or run startup crash recovery!
+        using var service = new SynapseService(dataRoot, isCoordinatorOwner: false);
 
         try
         {
@@ -65,7 +66,7 @@ public static class Program
                 }
                 case "post":
                 {
-                    var token = service.AuthenticateToken(GetArg(args, "--token") ?? Environment.GetEnvironmentVariable("SYNAPSE_TOKEN") ?? "");
+                    var token = service.AuthenticateToken(GetArg(args, "--token") ?? Environment.GetEnvironmentVariable("SYNAPSE_TOKEN") ?? "", requiredScope: "message:write");
                     var pid = GetArg(args, "--project") ?? token.ProjectId;
                     if (token.ProjectId != "*" && !string.Equals(token.ProjectId, pid, StringComparison.OrdinalIgnoreCase))
                         throw new UnauthorizedAccessException("跨项目发帖被拒绝");

@@ -871,7 +871,11 @@ public sealed class SynapseStore : IDisposable
         }
     }
 
-    public int RecoverInterruptedRunsAfterRestart()
+    /// <summary>
+    /// Recovers only tasks whose lease has expired or is null (or all when forceAllExpiredOrOrphaned=true after confirmed coordinator restart).
+    /// Never touches active leased runs owned by a live coordinator.
+    /// </summary>
+    public int RecoverInterruptedRunsAfterRestart(bool includeUnexpiredLeases = false)
     {
         lock (_gate)
         {
@@ -881,12 +885,21 @@ public sealed class SynapseStore : IDisposable
             using (var c1 = _conn.CreateCommand())
             {
                 c1.Transaction = tx;
-                c1.CommandText = """
+                c1.CommandText = includeUnexpiredLeases
+                    ? """
                     UPDATE tasks SET state = 'InterruptedUnknown',
                         state_reason = '应用重启后检测到未终态运行，禁止自动重发 prompt，请人工确认工作区状态',
                         claimed_by_agent_id = NULL, lease_expires_at_utc = NULL,
                         version = version + 1, updated_at_utc = $now
                     WHERE state IN ('Running', 'Claimed');
+                    """
+                    : """
+                    UPDATE tasks SET state = 'InterruptedUnknown',
+                        state_reason = '协调器检测到租约已过期的未终态运行，禁止自动重发 prompt，请人工确认工作区状态',
+                        claimed_by_agent_id = NULL, lease_expires_at_utc = NULL,
+                        version = version + 1, updated_at_utc = $now
+                    WHERE state IN ('Running', 'Claimed')
+                      AND (lease_expires_at_utc IS NULL OR lease_expires_at_utc <= $now);
                     """;
                 c1.Parameters.AddWithValue("$now", now);
                 affectedTasks = c1.ExecuteNonQuery();
@@ -894,11 +907,19 @@ public sealed class SynapseStore : IDisposable
             using (var c2 = _conn.CreateCommand())
             {
                 c2.Transaction = tx;
-                c2.CommandText = """
+                c2.CommandText = includeUnexpiredLeases
+                    ? """
                     UPDATE runs SET status = 'interrupted_unknown',
                         summary = COALESCE(summary, '') || ' [重启恢复: 未知终止]',
                         ended_at_utc = $now
                     WHERE status IN ('running', 'starting', 'claimed');
+                    """
+                    : """
+                    UPDATE runs SET status = 'interrupted_unknown',
+                        summary = COALESCE(summary, '') || ' [重启恢复: 租约过期]',
+                        ended_at_utc = $now
+                    WHERE status IN ('running', 'starting', 'claimed')
+                      AND task_id IN (SELECT task_id FROM tasks WHERE state = 'InterruptedUnknown');
                     """;
                 c2.Parameters.AddWithValue("$now", now);
                 c2.ExecuteNonQuery();
@@ -1026,6 +1047,68 @@ public sealed class SynapseStore : IDisposable
                     r.GetString(11), r.GetString(12), r.GetInt32(13), r.GetString(14),
                     ParseTs(r.GetString(15)), r.GetInt32(16) != 0)));
             }
+            return list;
+        }
+    }
+
+    /// <summary>
+    /// SQL-level filtered recent messages query (ORDER BY seq DESC LIMIT), returned in chronological ASC order.
+    /// Fixes S05 so the newest messages are ALWAYS visible even with 151 / 1000+ mixed-channel messages.
+    /// </summary>
+    public List<(long Seq, MessageRecord Message)> ListRecentMessages(
+        string projectId,
+        string[]? channels = null,
+        string? agentFilter = null,
+        long? beforeSeq = null,
+        int limit = 40)
+    {
+        lock (_gate)
+        {
+            using var cmd = _conn.CreateCommand();
+            var where = new List<string> { "project_id = $pid" };
+            cmd.Parameters.AddWithValue("$pid", projectId);
+
+            if (beforeSeq.HasValue && beforeSeq.Value > 0)
+            {
+                where.Add("seq < $before");
+                cmd.Parameters.AddWithValue("$before", beforeSeq.Value);
+            }
+            if (channels is { Length: > 0 })
+            {
+                var placeholders = new List<string>();
+                for (int i = 0; i < channels.Length; i++)
+                {
+                    var ph = $"$ch{i}";
+                    placeholders.Add(ph);
+                    cmd.Parameters.AddWithValue(ph, channels[i]);
+                }
+                where.Add($"channel IN ({string.Join(",", placeholders)})");
+            }
+            if (!string.IsNullOrEmpty(agentFilter))
+            {
+                where.Add("(sender_id = $ag OR recipient_id = $ag)");
+                cmd.Parameters.AddWithValue("$ag", agentFilter);
+            }
+
+            cmd.CommandText = "SELECT seq,message_id,project_id,channel,sender_id,recipient_id,task_id,reply_to_message_id,body,mentions_json,artifact_refs_json,source,cause_event_id,hop_count,content_hash,created_at_utc,is_demo FROM messages WHERE "
+                + string.Join(" AND ", where)
+                + " ORDER BY seq DESC LIMIT $lim;";
+            cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, 500));
+
+            var list = new List<(long, MessageRecord)>();
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add((r.GetInt64(0), new MessageRecord(
+                    r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4),
+                    r.IsDBNull(5) ? null : r.GetString(5),
+                    r.IsDBNull(6) ? null : r.GetString(6),
+                    r.IsDBNull(7) ? null : r.GetString(7),
+                    r.GetString(8), r.GetString(9), r.GetString(10),
+                    r.GetString(11), r.GetString(12), r.GetInt32(13), r.GetString(14),
+                    ParseTs(r.GetString(15)), r.GetInt32(16) != 0)));
+            }
+            list.Reverse();
             return list;
         }
     }
@@ -1381,6 +1464,17 @@ public sealed class SynapseStore : IDisposable
             if (!r.Read()) return null;
             return new AgentToken(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3),
                 r.GetString(4), ParseTs(r.GetString(5)), r.IsDBNull(6) ? null : ParseTs(r.GetString(6)), r.GetInt32(7) != 0);
+        }
+    }
+
+    public bool RevokeToken(string tokenId)
+    {
+        lock (_gate)
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = "UPDATE tokens SET revoked = 1 WHERE token_id = $id;";
+            cmd.Parameters.AddWithValue("$id", tokenId);
+            return cmd.ExecuteNonQuery() == 1;
         }
     }
 

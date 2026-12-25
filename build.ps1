@@ -1,6 +1,9 @@
+param(
+    [string]$OutDir = "release-v0.5"
+)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$releaseDir = Join-Path $root "release"
+$releaseDir = Join-Path $root $OutDir
 
 if (Test-Path $releaseDir) {
     Remove-Item -LiteralPath $releaseDir -Recurse -Force

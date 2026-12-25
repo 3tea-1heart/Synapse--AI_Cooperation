@@ -8,11 +8,13 @@ public sealed class SynapseService : IDisposable
     public SynapseStore Store { get; }
     public WorkspaceManager Workspaces { get; }
     public SynapseSettings Settings { get; private set; }
+    public bool IsCoordinatorOwner { get; }
+    private Mutex? _coordinatorMutex;
 
     public event Action<EventEnvelope>? EventPublished;
     public event Action? StateChanged;
 
-    public SynapseService(string? customDataRoot = null, string? customWorkspacesRoot = null)
+    public SynapseService(string? customDataRoot = null, string? customWorkspacesRoot = null, bool isCoordinatorOwner = false)
     {
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var defaultDataRoot = string.IsNullOrWhiteSpace(customDataRoot)
@@ -29,13 +31,44 @@ public sealed class SynapseService : IDisposable
         Workspaces = new WorkspaceManager();
         Settings = Store.LoadSettings(defaultDataRoot, defaultWorkspacesRoot);
 
-        // Recover any interrupted runs from previous crash/exit without re-sending prompts
-        var recovered = Store.RecoverInterruptedRunsAfterRestart();
-        if (recovered > 0)
+        // S01 fix: ONLY the single OS-mutex-protected Coordinator may recover expired leases!
+        // Secondary Bridge/CLI/status processes MUST NEVER mutate live Running/Claimed tasks.
+        if (isCoordinatorOwner)
         {
-            EmitEvent("synapse-core", "internal", null, null, null, null,
-                EventKind.Failure, new { recoveredTasks = recovered },
-                $"启动恢复：将 {recovered} 个未终态任务标记为“中断状态未知”（禁止自动重发 prompt）");
+            var mutexName = @"Local\Synapse.Coordinator." + PathSecurity.ComputeTextSha256(defaultDataRoot.ToLowerInvariant())[..16];
+            try
+            {
+                var m = new Mutex(initiallyOwned: false, name: mutexName);
+                if (m.WaitOne(0, exitContext: false))
+                {
+                    _coordinatorMutex = m;
+                    IsCoordinatorOwner = true;
+                    var recovered = Store.RecoverInterruptedRunsAfterRestart(includeUnexpiredLeases: false);
+                    if (recovered > 0)
+                    {
+                        EmitEvent("synapse-core", "internal", null, null, null, null,
+                            EventKind.Failure, new { recoveredTasks = recovered },
+                            $"协调器启动恢复：将 {recovered} 个租约已过期的未终态任务标记为“中断状态未知”（禁止自动重发 prompt）");
+                    }
+                }
+                else
+                {
+                    m.Dispose();
+                }
+            }
+            catch (AbandonedMutexException ex)
+            {
+                // Previous coordinator crashed; we now hold the mutex safely
+                _coordinatorMutex = ex.Mutex;
+                IsCoordinatorOwner = true;
+                var recovered = Store.RecoverInterruptedRunsAfterRestart(includeUnexpiredLeases: false);
+                if (recovered > 0)
+                {
+                    EmitEvent("synapse-core", "internal", null, null, null, null,
+                        EventKind.Failure, new { recoveredTasks = recovered },
+                        $"接管异常退出协调器：恢复 {recovered} 个租约过期任务为“中断状态未知”");
+                }
+            }
         }
     }
 
@@ -59,7 +92,7 @@ public sealed class SynapseService : IDisposable
         return (plain, rec);
     }
 
-    public AgentToken AuthenticateToken(string plainToken, string? requiredProjectId = null)
+    public AgentToken AuthenticateToken(string plainToken, string? requiredProjectId = null, string? requiredScope = null)
     {
         if (string.IsNullOrWhiteSpace(plainToken))
             throw new UnauthorizedAccessException("缺少 Synapse 会话令牌");
@@ -70,7 +103,21 @@ public sealed class SynapseService : IDisposable
             throw new UnauthorizedAccessException("令牌已过期");
         if (!string.IsNullOrEmpty(requiredProjectId) && tok.ProjectId != "*" && !string.Equals(tok.ProjectId, requiredProjectId, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException($"跨项目访问被拒绝：令牌仅授权项目 {tok.ProjectId}");
+        if (!string.IsNullOrEmpty(requiredScope) && !HasScope(tok.Scopes, requiredScope))
+            throw new UnauthorizedAccessException($"权限不足：令牌缺少能力 '{requiredScope}'");
         return tok;
+    }
+
+    public static bool HasScope(string scopesCsv, string requiredScope)
+    {
+        if (string.IsNullOrWhiteSpace(scopesCsv)) return false;
+        var scopes = scopesCsv.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (scopes.Contains("*") || scopes.Contains(requiredScope)) return true;
+        // Legacy "write" grants task/message/progress/artifact/review writes, while "read" NEVER grants writes!
+        if (requiredScope is "message:write" or "task:claim" or "progress:write" or "artifact:submit" or "review:submit")
+            return scopes.Contains("write");
+        return false;
     }
 
     // --- Global Controls ---
@@ -248,16 +295,38 @@ public sealed class SynapseService : IDisposable
         return task;
     }
 
-    public (bool Success, string? Error, TaskRecord? Task) ClaimTask(string taskId, string agentId, int expectedVersion)
+    public (bool Success, string? Error, TaskRecord? Task) ClaimTask(string taskId, string agentId, int expectedVersion, bool allowWhenPaused = false)
     {
         if (Settings.EmergencyStopActive)
             return (false, "全局急停中，禁止认领任务", null);
+        if (Settings.DispatchPaused && !allowWhenPaused)
+            return (false, "派单已暂停，禁止自动认领新任务", null);
 
         var existing = Store.GetTask(taskId);
         if (existing is null) return (false, "任务不存在", null);
 
         var project = Store.GetProject(existing.ProjectId);
         if (project is null) return (false, "所属项目不存在", null);
+
+        // S04 fix: enforce budget guard on non-demo task claims
+        var agent = Store.GetAgent(agentId);
+        var quotas = Store.ListQuotas(agent?.AccountId, includeDemo: existing.IsDemo);
+        var budgetCheck = PolicyGuard.CheckTaskBudget(existing, agent, quotas, Settings with { DispatchPaused = allowWhenPaused ? false : Settings.DispatchPaused });
+        if (!budgetCheck.Allowed)
+            return (false, $"预算/策略阻断：{budgetCheck.Reason}", existing);
+
+        // S04 fix: enforce dependency satisfaction before claim
+        var deps = WorkspaceManager.ParseStringArray(existing.DependenciesJson);
+        if (deps.Count > 0)
+        {
+            var completed = Store.ListTasks(existing.ProjectId)
+                .Where(t => t.State is TaskState.Accepted or TaskState.Merged or TaskState.Published)
+                .Select(t => t.TaskId)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var unmet = deps.Where(d => !completed.Contains(d)).ToList();
+            if (unmet.Count > 0)
+                return (false, $"前置依赖未完成：{string.Join(", ", unmet)}", existing);
+        }
 
         // Check file-scope conflicts against currently active tasks in the same project
         var activeTasks = Store.ListTasks(existing.ProjectId)
@@ -619,5 +688,14 @@ public sealed class SynapseService : IDisposable
         PostMessage(proj.ProjectId, "handoff", "demo-reviewer", "[DEMO] 我将在你 submit_artifact 后从独立基线进行审查，不写入你的工作区。", taskId: t2.TaskId, source: "demo", isDemo: true);
     }
 
-    public void Dispose() => Store.Dispose();
+    public void Dispose()
+    {
+        if (_coordinatorMutex is not null)
+        {
+            try { _coordinatorMutex.ReleaseMutex(); } catch { }
+            _coordinatorMutex.Dispose();
+            _coordinatorMutex = null;
+        }
+        Store.Dispose();
+    }
 }

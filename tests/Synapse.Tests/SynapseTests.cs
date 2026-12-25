@@ -95,11 +95,124 @@ public sealed class SynapseTests : IDisposable
         }
 
         // Simulate restart
-        using var svc2 = new SynapseService(dataDir, wsDir);
+        using var svc2 = new SynapseService(dataDir, wsDir, isCoordinatorOwner: true);
+        // Non-expired lease owned by a live coordinator MUST remain Running (S01!)
+        Assert.Equal(TaskState.Running, svc2.Store.GetTask(taskId)!.State);
+        // Once lease expires / coordinator confirms orphan recovery, it transitions to InterruptedUnknown
+        svc2.Store.RecoverInterruptedRunsAfterRestart(includeUnexpiredLeases: true);
         var recovered = svc2.Store.GetTask(taskId);
         Assert.NotNull(recovered);
         Assert.Equal(TaskState.InterruptedUnknown, recovered!.State);
         Assert.Null(recovered.ClaimedByAgentId);
+    }
+
+    [Fact]
+    public void S01_SecondaryBridgeService_DoesNotInterruptActiveLeasedTask()
+    {
+        var dataDir = Path.Combine(_tempRoot, "s01", "data");
+        var wsDir = Path.Combine(_tempRoot, "s01", "ws");
+        using var coord = new SynapseService(dataDir, wsDir, isCoordinatorOwner: true);
+        var repo = InitTempGitRepo("repo-s01");
+        var proj = coord.RegisterProject("S01", repo);
+        var t = coord.CreateTask(proj.ProjectId, "Active Run", "g", "a");
+        var c = coord.ClaimTask(t.TaskId, "worker-1", t.Version);
+        Assert.True(c.Success);
+        coord.Store.UpdateTaskState(t.TaskId, TaskState.Running, "executing", c.Task!.Version, requiredLeaseOwnerAgentId: "worker-1");
+
+        // Equivalent of opening Synapse.Bridge.exe status / mcp against same data-root
+        using var bridgeSvc = new SynapseService(dataDir, wsDir, isCoordinatorOwner: false);
+        Assert.False(bridgeSvc.IsCoordinatorOwner);
+        Assert.Equal(TaskState.Running, coord.Store.GetTask(t.TaskId)!.State);
+        Assert.Equal("worker-1", coord.Store.GetTask(t.TaskId)!.ClaimedByAgentId);
+    }
+
+    [Fact]
+    public void S02_S03_McpCrossProjectClaim_ReadOnlyScope_AndRevocation()
+    {
+        using var svc = CreateTempService("s02s03");
+        var pA = svc.RegisterProject("ProjA", InitTempGitRepo("repo-s02a"));
+        var pB = svc.RegisterProject("ProjB", InitTempGitRepo("repo-s02b"));
+        var tB = svc.CreateTask(pB.ProjectId, "Secret B Task", "g", "a");
+        var tA = svc.CreateTask(pA.ProjectId, "Task A", "g", "a");
+
+        // S02: Project A write token MUST NOT claim Project B task!
+        var (tokA, recA) = svc.IssueScopedToken("agent-a", pA.ProjectId, "read,message:write,task:claim");
+        var serverA = new McpServer(svc, tokA);
+        var crossClaim = serverA.HandleJsonRpcLine(JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 10, method = "tools/call",
+            @params = new { name = "claim_task", arguments = new { taskId = tB.TaskId, expectedVersion = tB.Version } }
+        }));
+        Assert.Contains("\"error\"", crossClaim);
+        Assert.Equal(TaskState.Queued, svc.Store.GetTask(tB.TaskId)!.State);
+
+        // S03: Read-only token MUST be rejected from posting messages or claiming tasks!
+        var (tokRead, _) = svc.IssueScopedToken("agent-ro", pA.ProjectId, "read");
+        var serverRo = new McpServer(svc, tokRead);
+        var roPost = serverRo.HandleJsonRpcLine(JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 11, method = "tools/call",
+            @params = new { name = "post_message", arguments = new { projectId = pA.ProjectId, channel = "discussion", text = "should fail" } }
+        }));
+        Assert.Contains("\"error\"", roPost);
+        Assert.Empty(svc.Store.ListMessages(pA.ProjectId));
+
+        // S03: Revoking token takes effect on the VERY NEXT call!
+        Assert.True(svc.Store.RevokeToken(recA.TokenId));
+        var afterRevoke = serverA.HandleJsonRpcLine(JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 12, method = "tools/call",
+            @params = new { name = "claim_task", arguments = new { taskId = tA.TaskId, expectedVersion = tA.Version } }
+        }));
+        Assert.Contains("\"error\"", afterRevoke);
+        Assert.Equal(TaskState.Queued, svc.Store.GetTask(tA.TaskId)!.State);
+    }
+
+    [Fact]
+    public void S04_ClaimTask_EnforcesPause_Budget_AndDependencies()
+    {
+        using var svc = CreateTempService("s04");
+        var proj = svc.RegisterProject("S04", InitTempGitRepo("repo-s04"));
+        var tNoBudget = svc.CreateTask(proj.ProjectId, "No Budget", "g", "a", budgetCap: null);
+        var tDep = svc.CreateTask(proj.ProjectId, "Dep Task", "g", "a", budgetCap: 1);
+        var tChild = svc.CreateTask(proj.ProjectId, "Child Task", "g", "a", dependencies: [tDep.TaskId], budgetCap: 1);
+
+        // No budget -> blocked
+        Assert.False(svc.ClaimTask(tNoBudget.TaskId, "w1", tNoBudget.Version).Success);
+
+        // Unmet dependency -> blocked
+        Assert.False(svc.ClaimTask(tChild.TaskId, "w1", tChild.Version).Success);
+
+        // DispatchPaused -> blocked
+        svc.SetDispatchPaused(true);
+        Assert.False(svc.ClaimTask(tDep.TaskId, "w1", tDep.Version).Success);
+
+        // Resume -> valid claim succeeds
+        svc.SetDispatchPaused(false);
+        Assert.True(svc.ClaimTask(tDep.TaskId, "w1", tDep.Version).Success);
+    }
+
+    [Fact]
+    public void S05_ListRecentMessages_ReturnsNewest40Of151MixedChannels()
+    {
+        using var svc = CreateTempService("s05");
+        var proj = svc.RegisterProject("S05", InitTempGitRepo("repo-s05"));
+        // Interleave 151 cockpit messages with noise in discussion channel
+        for (int i = 1; i <= 151; i++)
+        {
+            svc.Store.InsertMessageWithDedup(new MessageRecord(
+                $"c-{i}", proj.ProjectId, "cockpit", "agent-a", "董事长", null, null,
+                $"cockpit line {i}", "[]", "[]", "test", "cause", 0, $"hc-{i}", DateTimeOffset.UtcNow));
+            if (i % 2 == 0)
+                svc.Store.InsertMessageWithDedup(new MessageRecord(
+                    $"d-{i}", proj.ProjectId, "discussion", "agent-b", null, null, null,
+                    $"noise {i}", "[]", "[]", "test", "cause", 0, $"hd-{i}", DateTimeOffset.UtcNow));
+        }
+
+        var recent = svc.Store.ListRecentMessages(proj.ProjectId, ["cockpit", "review", "handoff"], limit: 40);
+        Assert.Equal(40, recent.Count);
+        Assert.Equal("cockpit line 112", recent.First().Message.Body);
+        Assert.Equal("cockpit line 151", recent.Last().Message.Body);
     }
 
     [Fact]

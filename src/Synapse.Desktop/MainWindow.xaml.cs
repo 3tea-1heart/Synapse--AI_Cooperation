@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -20,6 +21,7 @@ public partial class MainWindow : Window
     private readonly List<AdapterDiscovery> _lastDiscoveries = [];
     private readonly ObservableCollection<CockpitBubbleVm> _chatBubbles = [];
     private readonly Dictionary<string, IReadOnlyList<string>> _cachedModels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeRuns = new();
     private readonly DispatcherTimer _syncTimer;
 
     private string? _selectedProjectId;
@@ -27,14 +29,16 @@ public partial class MainWindow : Window
     private string _currentChannel = "";
     private bool _filterToActiveAgent = false;
     private bool _isInitializing = true;
-    private CancellationTokenSource? _activeRunCts;
+    private int _selectionGeneration = 0;
     private string? _lastAiReplyText;
     private string? _lastAiSender;
+    private string? _lastAiProjectId;
 
     public MainWindow()
     {
         InitializeComponent();
-        _service = new SynapseService();
+        // S01 fix: Desktop is the single OS-mutex-protected Coordinator for its data-root!
+        _service = new SynapseService(App.CustomDataRoot, isCoordinatorOwner: true);
         _registry = AdapterRegistry.CreateDefault();
         CockpitMessagesControl.ItemsSource = _chatBubbles;
 
@@ -42,7 +46,8 @@ public partial class MainWindow : Window
         _syncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _syncTimer.Tick += (_, _) =>
         {
-            if (_activeRunCts is null) RefreshLiveFeedAndWaiting();
+            RefreshLiveFeedAndWaiting();
+            if (_activeRuns.IsEmpty) RefreshBoardOnly();
         };
 
         ChkDemoMode.IsChecked = _service.Settings.DemoModeEnabled;
@@ -63,7 +68,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _syncTimer.Stop();
-            _activeRunCts?.Cancel();
+            foreach (var kv in _activeRuns) { try { kv.Value.Cancel(); } catch { } }
             _service.Dispose();
         };
     }
@@ -103,6 +108,8 @@ public partial class MainWindow : Window
         var adapter = _registry.Get(adapterId) ?? _registry.Get("codex-rpc");
         if (adapter is null) return;
         _activeAdapterId = adapter.AdapterId;
+        // P1.2 fix: guard against async model-list race when user switches rapidly
+        var myGen = Interlocked.Increment(ref _selectionGeneration);
 
         if (!_cachedModels.TryGetValue(adapter.AdapterId, out var models))
         {
@@ -110,6 +117,7 @@ public partial class MainWindow : Window
             models = await adapter.ListModelsAsync(ov);
             _cachedModels[adapter.AdapterId] = models;
         }
+        if (myGen != Volatile.Read(ref _selectionGeneration)) return;
 
         CmbCockpitModel.ItemsSource = models;
         var preferred = adapter.AdapterId switch
@@ -248,10 +256,7 @@ public partial class MainWindow : Window
         }).ToList();
 
         // 4-Column Kanban Board
-        ColTodo.ItemsSource = projTasks.Where(t => t.State is TaskState.Draft or TaskState.Ready or TaskState.Queued or TaskState.ChangesRequested or TaskState.WaitingBudget).Select(t => new KanbanVm(t)).ToList();
-        ColRunning.ItemsSource = projTasks.Where(t => t.State is TaskState.Claimed or TaskState.Running or TaskState.WaitingInput or TaskState.Blocked or TaskState.InterruptedUnknown).Select(t => new KanbanVm(t)).ToList();
-        ColReview.ItemsSource = projTasks.Where(t => t.State is TaskState.Submitted or TaskState.Reviewing).Select(t => new KanbanVm(t)).ToList();
-        ColDone.ItemsSource = projTasks.Where(t => t.State is TaskState.Accepted or TaskState.MergePending or TaskState.Merged or TaskState.Published).Select(t => new KanbanVm(t)).ToList();
+        BindKanban(projTasks);
 
         // Stage Pipeline indicator in left column
         UpdateStagePipeline(projTasks);
@@ -268,6 +273,27 @@ public partial class MainWindow : Window
 
         RefreshRosterAndHeader();
         RefreshLiveFeedAndWaiting();
+    }
+
+    private void RefreshBoardOnly()
+    {
+        if (_selectedProjectId is null) return;
+        var projTasks = _service.Store.ListTasks(_selectedProjectId, includeDemo: _service.Settings.DemoModeEnabled);
+        BindKanban(projTasks);
+        UpdateStagePipeline(projTasks);
+    }
+
+    private void BindKanban(List<TaskRecord> projTasks)
+    {
+        ColTodo.ItemsSource = projTasks.Where(t => t.State is TaskState.Draft or TaskState.Ready or TaskState.Queued or TaskState.ChangesRequested or TaskState.WaitingBudget).Select(t => new KanbanVm(t)).ToList();
+        ColRunning.ItemsSource = projTasks.Where(t => t.State is TaskState.Claimed or TaskState.Running or TaskState.WaitingInput or TaskState.Blocked).Select(t => new KanbanVm(t)).ToList();
+        ColReview.ItemsSource = projTasks.Where(t => t.State is TaskState.Submitted or TaskState.Reviewing).Select(t => new KanbanVm(t)).ToList();
+        ColDone.ItemsSource = projTasks.Where(t => t.State is TaskState.Accepted or TaskState.MergePending or TaskState.Merged or TaskState.Published).Select(t => new KanbanVm(t)).ToList();
+        // P1.4 fix: never hide Failed / Cancelled / Superseded / InterruptedUnknown!
+        var archived = projTasks.Where(t => t.State is TaskState.Failed or TaskState.Cancelled or TaskState.Superseded or TaskState.InterruptedUnknown).Select(t => new KanbanVm(t)).ToList();
+        ColArchived.ItemsSource = archived;
+        TxtArchivedHeader.Text = $"异常 / 中断 / 已归档 ({archived.Count})";
+        ArchivedTasksPanel.Visibility = archived.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshRosterAndHeader()
@@ -423,11 +449,12 @@ public partial class MainWindow : Window
         }
 
         var allMsgs = _service.Store.ListMessages(_selectedProjectId, null, 0, 150);
-        var filtered = string.IsNullOrEmpty(_currentChannel)
-            ? allMsgs
-            : allMsgs.Where(x => string.Equals(x.Message.Channel, _currentChannel, StringComparison.OrdinalIgnoreCase)).ToList();
+        var recentFeed = _service.Store.ListRecentMessages(
+            _selectedProjectId,
+            string.IsNullOrEmpty(_currentChannel) ? null : [_currentChannel],
+            limit: 60);
 
-        FeedItemsControl.ItemsSource = filtered.OrderByDescending(x => x.Seq).Select(x => new
+        FeedItemsControl.ItemsSource = recentFeed.OrderByDescending(x => x.Seq).Select(x => new
         {
             TimeLocal = x.Message.CreatedAtUtc.ToLocalTime().ToString("MM-dd HH:mm"),
             ChannelZh = ChannelToZh(x.Message.Channel),
@@ -435,7 +462,8 @@ public partial class MainWindow : Window
             x.Message.Body
         }).ToList();
 
-        RightDigestControl.ItemsSource = allMsgs.OrderByDescending(x => x.Seq).Take(5).Select(x => new
+        var latestAll = _service.Store.ListRecentMessages(_selectedProjectId, limit: 5);
+        RightDigestControl.ItemsSource = latestAll.OrderByDescending(x => x.Seq).Select(x => new
         {
             TimeShort = x.Message.CreatedAtUtc.ToLocalTime().ToString("HH:mm"),
             Headline = FeedbackExtractor.TranslateChannelToHumanZh(x.Message.Channel, x.Message.SenderId),
@@ -448,25 +476,22 @@ public partial class MainWindow : Window
     private void LoadWorkspaceMessages()
     {
         _chatBubbles.Clear();
+        // P1.1 fix: always clear previous project's reply context on project switch/reload!
+        _lastAiReplyText = null;
+        _lastAiSender = null;
+        _lastAiProjectId = null;
         if (_selectedProjectId is null)
         {
             EmptyWorkspaceHint.Visibility = Visibility.Visible;
             return;
         }
 
-        var msgs = _service.Store.ListMessages(_selectedProjectId, null, 0, 80)
-            .Where(m => m.Message.Channel is "cockpit" or "review" or "handoff")
-            .Where(m =>
-            {
-                if (!_filterToActiveAgent) return true;
-                var cur = _registry.Get(_activeAdapterId);
-                if (cur is null) return true;
-                var aid = $"agent-{cur.HarnessId}";
-                return string.Equals(m.Message.SenderId, aid, StringComparison.OrdinalIgnoreCase)
-                       || string.Equals(m.Message.RecipientId, aid, StringComparison.OrdinalIgnoreCase);
-            })
-            .TakeLast(40)
-            .ToList();
+        // S05 fix: SQL-level filtered recent query (newest 40 matching messages!)
+        string? agentFilter = null;
+        if (_filterToActiveAgent && _registry.Get(_activeAdapterId) is IHarnessAdapter cur)
+            agentFilter = $"agent-{cur.HarnessId}";
+
+        var msgs = _service.Store.ListRecentMessages(_selectedProjectId, ["cockpit", "review", "handoff"], agentFilter, limit: 40);
 
         EmptyWorkspaceHint.Visibility = msgs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (_, m) in msgs)
@@ -474,7 +499,7 @@ public partial class MainWindow : Window
             var isUser = m.SenderId == "董事长";
             var vm = CreateBubbleVm(isUser, m.MessageId, m.SenderId, ChannelToZh(m.Channel), m.Body, m.CreatedAtUtc.ToLocalTime());
             _chatBubbles.Add(vm);
-            if (!isUser) { _lastAiReplyText = m.Body; _lastAiSender = m.SenderId; }
+            if (!isUser) { _lastAiReplyText = m.Body; _lastAiSender = m.SenderId; _lastAiProjectId = m.ProjectId; }
         }
         CockpitChatScroll.ScrollToEnd();
     }
@@ -503,22 +528,36 @@ public partial class MainWindow : Window
 
     private async Task ExecuteCockpitSendAsync()
     {
-        if (_activeRunCts is not null) return;
+        if (!_activeRuns.IsEmpty) { MessageBox.Show("当前已有正在执行的任务，请等待完成或点击「停止」。", "提示"); return; }
         if (_service.Settings.EmergencyStopActive) { MessageBox.Show("急停已激活，请先解除急停。", "安全阻断"); return; }
         var adapter = _registry.Get(_activeAdapterId);
         if (adapter is null) return;
+        // S04 fix: never silently fall back to Environment.CurrentDirectory!
+        var proj = _selectedProjectId is null ? null : _service.Store.GetProject(_selectedProjectId);
+        if (proj is null) { MessageBox.Show("请先注册并选择一个具体项目，再向 AI 派发任务（安全策略禁止默认访问系统当前目录）。", "需要选择项目"); return; }
 
         var prompt = TxtCockpitPrompt.Text.Trim();
         if (string.IsNullOrEmpty(prompt)) return;
 
-        var proj = _selectedProjectId is null ? null : _service.Store.GetProject(_selectedProjectId);
-        var workspacePath = proj?.RootPath ?? Environment.CurrentDirectory;
         var model = CmbCockpitModel.Text?.Trim();
         var effort = (CmbCockpitEffort.SelectedItem as ComboBoxItem)?.Content?.ToString();
         var readOnly = (CmbCockpitSandbox.SelectedItem as ComboBoxItem)?.Content?.ToString() != "工作区写入";
         var task = CmbCockpitTask.SelectedItem as TaskRecord;
         var agentId = $"agent-{adapter.HarnessId}";
         var shortName = FeedbackExtractor.ShortAgentName(agentId);
+
+        // S04 fix: route writes into the task's actual isolated workspace (NEVER mutate dirty source RootPath!)
+        string workspacePath = proj.RootPath;
+        if (task is not null)
+        {
+            var wsInfo = _service.EnsureTaskWorkspace(task.TaskId);
+            workspacePath = wsInfo.WorkspacePath;
+        }
+        else if (!readOnly)
+        {
+            MessageBox.Show("「工作区写入」模式必须先在「模型 / 高级设置」中关联一个任务（自动分配隔离 Git Worktree / 快照），以保护原项目。", "隔离保护");
+            return;
+        }
 
         EmptyWorkspaceHint.Visibility = Visibility.Collapsed;
         TxtCockpitPrompt.Clear();
@@ -530,7 +569,9 @@ public partial class MainWindow : Window
         if (proj is not null)
             _service.PostMessage(proj.ProjectId, "cockpit", "董事长", prompt, recipientId: agentId, taskId: task?.TaskId, source: "workspace-ui", isDemo: adapter.IsDemo);
 
-        _activeRunCts = new CancellationTokenSource();
+        var runId = $"run-{Guid.NewGuid().ToString("N")[..8]}";
+        var runCts = new CancellationTokenSource();
+        _activeRuns[runId] = runCts;
         BtnCockpitSend.IsEnabled = false;
         BtnCockpitCancel.IsEnabled = true;
         TxtCockpitRunStatus.Text = $"正在等待 {shortName} 回复…";
@@ -540,8 +581,8 @@ public partial class MainWindow : Window
         {
             _service.Settings.AdapterPathOverrides.TryGetValue(adapter.AdapterId, out var ov);
             var req = new AdapterTaskRequest(
-                proj?.ProjectId ?? "global", task?.TaskId ?? $"adhoc-{Guid.NewGuid().ToString("N")[..6]}",
-                $"run-{Guid.NewGuid().ToString("N")[..8]}", agentId, workspacePath, prompt, ov,
+                proj.ProjectId, task?.TaskId ?? $"adhoc-{Guid.NewGuid().ToString("N")[..6]}",
+                runId, agentId, workspacePath, prompt, ov,
                 ModelName: string.IsNullOrWhiteSpace(model) || model == "default" ? null : model,
                 ReadOnlySandbox: readOnly, ReasoningEffort: effort);
 
@@ -557,13 +598,14 @@ public partial class MainWindow : Window
                         CockpitChatScroll.ScrollToEnd();
                     });
                 }
-            }, _activeRunCts.Token);
+            }, runCts.Token);
 
             var finalText = sb.Length > 0 ? sb.ToString() : res.Summary;
             aiBubble.Content = res.Succeeded ? finalText : $"**未完成**：{finalText}";
             aiBubble.RefreshFeedbackChips(finalText);
             _lastAiReplyText = finalText;
             _lastAiSender = agentId;
+            _lastAiProjectId = proj.ProjectId;
 
             if (!res.Succeeded && (finalText.Contains("401", StringComparison.OrdinalIgnoreCase) || finalText.Contains("Authentication required", StringComparison.OrdinalIgnoreCase)))
             {
@@ -584,8 +626,8 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _activeRunCts.Dispose();
-            _activeRunCts = null;
+            _activeRuns.TryRemove(runId, out _);
+            runCts.Dispose();
             BtnCockpitSend.IsEnabled = true;
             BtnCockpitCancel.IsEnabled = false;
             RefreshAllViews();
@@ -594,7 +636,7 @@ public partial class MainWindow : Window
 
     private void BtnCockpitCancel_Click(object sender, RoutedEventArgs e)
     {
-        _activeRunCts?.Cancel();
+        foreach (var kv in _activeRuns) { try { kv.Value.Cancel(); } catch { } }
         TxtCockpitRunStatus.Text = "正在停止当前 AI 任务…";
     }
 
@@ -613,7 +655,12 @@ public partial class MainWindow : Window
 
     private async void BtnHandoffLastReply_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedProjectId is null || string.IsNullOrWhiteSpace(_lastAiReplyText)) return;
+        // P1.1 fix: ensure reply belongs to currently selected project!
+        if (_selectedProjectId is null || string.IsNullOrWhiteSpace(_lastAiReplyText) || !string.Equals(_lastAiProjectId, _selectedProjectId, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show("当前项目暂无可转交的 AI 回复。", "提示");
+            return;
+        }
         var sourceName = FeedbackExtractor.ShortAgentName(_lastAiSender ?? "ai");
         _service.PostMessage(_selectedProjectId, "handoff", _lastAiSender ?? "ai", _lastAiReplyText, source: "workspace-handoff", isDemo: _service.Settings.DemoModeEnabled);
         // Smart handoff: jump straight to peer AI with independent review prompt pre-filled!
@@ -627,14 +674,22 @@ public partial class MainWindow : Window
 
     private void BtnTaskFromLastReply_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedProjectId is null || string.IsNullOrWhiteSpace(_lastAiReplyText)) return;
+        if (_selectedProjectId is null || string.IsNullOrWhiteSpace(_lastAiReplyText) || !string.Equals(_lastAiProjectId, _selectedProjectId, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show("当前项目暂无可采纳的 AI 回复。", "提示");
+            return;
+        }
         _service.CreateTask(_selectedProjectId, $"跟进 {FeedbackExtractor.ShortAgentName(_lastAiSender ?? "AI")} 建议 ({DateTime.Now:HH:mm})", _lastAiReplyText, "完成修改并通过独立审查", budgetCap: 1, isDemo: _service.Settings.DemoModeEnabled);
         TxtCockpitRunStatus.Text = "✓ 已创建任务并加入「任务看板」";
     }
 
     private void BtnSaveReplyToKnowledge_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedProjectId is null || string.IsNullOrWhiteSpace(_lastAiReplyText)) return;
+        if (_selectedProjectId is null || string.IsNullOrWhiteSpace(_lastAiReplyText) || !string.Equals(_lastAiProjectId, _selectedProjectId, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show("当前项目暂无可记录的 AI 回复。", "提示");
+            return;
+        }
         _service.RecordKnowledge(_selectedProjectId, "decision", $"{FeedbackExtractor.ShortAgentName(_lastAiSender ?? "AI")} 协作结论", _lastAiReplyText, "synapse-workspace", _lastAiSender ?? "ai");
         TxtCockpitRunStatus.Text = "✓ 已存为项目决策（DECISIONS.md）";
     }
@@ -682,6 +737,12 @@ public partial class MainWindow : Window
             return;
         }
         _service.TransitionTaskAsHuman(tid, TaskState.Accepted, "看板手动验收通过");
+    }
+
+    private void BtnCardRequeue_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button b || b.Tag is not string tid) return;
+        _service.TransitionTaskAsHuman(tid, TaskState.Queued, "人工从异常/归档重新入队");
     }
 
     // ─── Login Terminals (Full Path!) ────────────────────────────────
@@ -818,7 +879,17 @@ public partial class MainWindow : Window
     private void BtnEmergencyStop_Click(object sender, RoutedEventArgs e)
     {
         if (_service.Settings.EmergencyStopActive) _service.ClearEmergencyStop();
-        else _service.TriggerEmergencyStop("用户在顶栏触发急停");
+        else
+        {
+            // S04 fix: emergency stop IMMEDIATELY cancels all active managed runs!
+            int cancelled = 0;
+            foreach (var kv in _activeRuns)
+            {
+                try { kv.Value.Cancel(); cancelled++; } catch { }
+            }
+            _service.TriggerEmergencyStop(cancelled > 0 ? $"用户在顶栏触发急停（已向 {cancelled} 个活跃运行发送停止信号）" : "用户在顶栏触发急停");
+            TxtCockpitRunStatus.Text = cancelled > 0 ? $"⚠ 已激活急停并向 {cancelled} 个运行发送取消信号" : "⚠ 已激活急停，新派单与认领已冻结";
+        }
     }
 
     private void ChkDemoMode_Changed(object sender, RoutedEventArgs e)

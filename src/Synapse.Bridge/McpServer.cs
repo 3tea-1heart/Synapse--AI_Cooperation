@@ -6,12 +6,14 @@ namespace Synapse.Bridge;
 public sealed class McpServer
 {
     private readonly SynapseService _service;
-    private readonly AgentToken _token;
+    private readonly string _plainToken;
 
     public McpServer(SynapseService service, string plainToken)
     {
         _service = service;
-        _token = service.AuthenticateToken(plainToken);
+        _plainToken = plainToken;
+        // Validate immediately at handshake time (re-validated on EVERY tool call for S03!)
+        _ = service.AuthenticateToken(plainToken);
     }
 
     public string HandleJsonRpcLine(string line)
@@ -30,7 +32,7 @@ public sealed class McpServer
                 {
                     protocolVersion = "2024-11-05",
                     capabilities = new { tools = new { } },
-                    serverInfo = new { name = "synapse-mcp", version = "0.1.0" }
+                    serverInfo = new { name = "synapse-mcp", version = "0.5.0" }
                 },
                 "notifications/initialized" => null,
                 "ping" => new { },
@@ -59,44 +61,54 @@ public sealed class McpServer
         var name = @params.GetProperty("name").GetString() ?? "";
         var args = @params.TryGetProperty("arguments", out var a) ? a : default;
 
-        // Sender identity ALWAYS derives from the authenticated token — never from untrusted model args!
-        var sender = _token.AgentId;
+        // S03 fix: Re-authenticate token (revocation, expiration, and fine-grained capability scope) on EVERY tool call!
+        var requiredScope = name switch
+        {
+            "post_message" or "send_direct" or "ack_message" => "message:write",
+            "claim_task" => "task:claim",
+            "propose_task" or "request_help" or "report_progress" or "report_blocker" or "request_review" => "progress:write",
+            "submit_artifact" => "artifact:submit",
+            "submit_review" => "review:submit",
+            _ => "read"
+        };
+        var token = _service.AuthenticateToken(_plainToken, requiredScope: requiredScope);
+        var sender = token.AgentId;
 
         object payload = name switch
         {
             "list_projects" => _service.Store.ListProjects()
-                .Where(p => _token.ProjectId == "*" || string.Equals(p.ProjectId, _token.ProjectId, StringComparison.OrdinalIgnoreCase))
+                .Where(p => token.ProjectId == "*" || string.Equals(p.ProjectId, token.ProjectId, StringComparison.OrdinalIgnoreCase))
                 .Select(p => new { p.ProjectId, p.Name, p.IsGitRepo, p.Branch, p.IsDirty, p.PhaseGoal })
                 .ToList(),
 
-            "project_snapshot" => HandleProjectSnapshot(ReqStr(args, "projectId")),
-            "list_tasks" => HandleListTasks(ReqStr(args, "projectId")),
-            "get_task" => HandleGetTask(ReqStr(args, "taskId")),
-            "claim_task" => FormatClaimResult(_service.ClaimTask(ReqStr(args, "taskId"), sender, ReqInt(args, "expectedVersion"))),
-            "post_message" => HandlePostMessage(args, sender),
-            "send_direct" => HandleSendDirect(args, sender),
-            "read_inbox" => HandleReadInbox(args, sender),
-            "ack_message" => HandleAckMessage(args, sender),
+            "project_snapshot" => HandleProjectSnapshot(token, ReqStr(args, "projectId")),
+            "list_tasks" => HandleListTasks(token, ReqStr(args, "projectId")),
+            "get_task" => HandleGetTask(token, ReqStr(args, "taskId")),
+            "claim_task" => HandleClaimTask(token, args),
+            "post_message" => HandlePostMessage(token, args),
+            "send_direct" => HandleSendDirect(token, args),
+            "read_inbox" => HandleReadInbox(token, args),
+            "ack_message" => HandleAckMessage(token, args),
             "propose_task" => _service.ProposeTask(
-                EnsureProjectAllowed(ReqStr(args, "projectId")),
+                EnsureProjectAllowed(token, ReqStr(args, "projectId")),
                 sender,
                 ReqStr(args, "title"),
                 OptStr(args, "proposalType") ?? "new_task",
                 OptStr(args, "targetTaskId"),
                 OptStr(args, "suggestedAgentId")),
             "request_help" => _service.ProposeTask(
-                EnsureProjectAllowed(GetTaskProject(ReqStr(args, "taskId"))),
+                EnsureTaskInProject(token, ReqStr(args, "taskId")),
                 sender,
                 $"请求协助 ({OptStr(args, "desiredRole") ?? "any"}): {ReqStr(args, "question")}",
                 "help_request",
                 ReqStr(args, "taskId")),
-            "report_progress" => HandleReportProgress(args, sender),
-            "report_blocker" => HandleReportBlocker(args, sender),
-            "submit_artifact" => HandleSubmitArtifact(args, sender),
-            "request_review" => HandleRequestReview(args, sender),
-            "submit_review" => HandleSubmitReview(args, sender),
+            "report_progress" => HandleReportProgress(token, args),
+            "report_blocker" => HandleReportBlocker(token, args),
+            "submit_artifact" => HandleSubmitArtifact(token, args),
+            "request_review" => HandleRequestReview(token, args),
+            "submit_review" => HandleSubmitReview(token, args),
             "quota_snapshot" => _service.Store.ListQuotas(includeDemo: false),
-            "get_context" => HandleGetContext(args),
+            "get_context" => HandleGetContext(token, args),
             _ => throw new InvalidOperationException($"未知工具: {name}")
         };
 
@@ -109,9 +121,9 @@ public sealed class McpServer
         };
     }
 
-    private object HandleProjectSnapshot(string projectId)
+    private object HandleProjectSnapshot(AgentToken token, string projectId)
     {
-        EnsureProjectAllowed(projectId);
+        EnsureProjectAllowed(token, projectId);
         var p = _service.Store.GetProject(projectId) ?? throw new KeyNotFoundException("项目不存在");
         var tasks = _service.Store.ListTasks(projectId);
         return new
@@ -127,39 +139,50 @@ public sealed class McpServer
         };
     }
 
-    private object HandleListTasks(string projectId)
+    private object HandleListTasks(AgentToken token, string projectId)
     {
-        EnsureProjectAllowed(projectId);
+        EnsureProjectAllowed(token, projectId);
         return _service.Store.ListTasks(projectId)
             .Select(t => new { t.TaskId, t.Title, state = t.State.ToString(), t.Version, t.Priority, t.Role, t.AssignedAgentId, t.ReviewerAgentId, t.WorkspacePath })
             .ToList();
     }
 
-    private object HandleGetTask(string taskId)
+    private object HandleGetTask(AgentToken token, string taskId)
     {
-        var t = _service.Store.GetTask(taskId) ?? throw new KeyNotFoundException("任务不存在");
-        EnsureProjectAllowed(t.ProjectId);
-        return t;
+        EnsureTaskInProject(token, taskId);
+        return _service.Store.GetTask(taskId)!;
     }
 
-    private object HandlePostMessage(JsonElement args, string sender)
+    private object HandleClaimTask(AgentToken token, JsonElement args)
     {
-        var pid = EnsureProjectAllowed(ReqStr(args, "projectId"));
+        var tid = ReqStr(args, "taskId");
+        // S02 fix: ALWAYS verify task belongs to token's authorized project before claiming!
+        EnsureTaskInProject(token, tid);
+        return FormatClaimResult(_service.ClaimTask(tid, token.AgentId, ReqInt(args, "expectedVersion")));
+    }
+
+    private object HandlePostMessage(AgentToken token, JsonElement args)
+    {
+        var pid = EnsureProjectAllowed(token, ReqStr(args, "projectId"));
+        var taskId = OptStr(args, "taskId");
+        if (!string.IsNullOrEmpty(taskId)) EnsureTaskInProject(token, taskId);
         var mentions = args.TryGetProperty("mentions", out var m) && m.ValueKind == JsonValueKind.Array
             ? m.EnumerateArray().Select(x => x.GetString() ?? "").Where(s => !string.IsNullOrEmpty(s)).ToList()
             : null;
         var hop = args.TryGetProperty("hopCount", out var h) && h.TryGetInt32(out var hi) ? hi : 0;
-        return FormatPostResult(_service.PostMessage(pid, OptStr(args, "channel") ?? "discussion", sender, ReqStr(args, "text"),
-            taskId: OptStr(args, "taskId"), replyToMessageId: OptStr(args, "replyTo"), mentions: mentions, source: "mcp", hopCount: hop));
+        return FormatPostResult(_service.PostMessage(pid, OptStr(args, "channel") ?? "discussion", token.AgentId, ReqStr(args, "text"),
+            taskId: taskId, replyToMessageId: OptStr(args, "replyTo"), mentions: mentions, source: "mcp", hopCount: hop));
     }
 
-    private object HandleSendDirect(JsonElement args, string sender)
+    private object HandleSendDirect(AgentToken token, JsonElement args)
     {
         var taskId = OptStr(args, "taskId");
-        var pid = EnsureProjectAllowed(OptStr(args, "projectId") ?? (taskId is not null ? GetTaskProject(taskId) : _token.ProjectId));
+        var pid = !string.IsNullOrEmpty(taskId)
+            ? EnsureTaskInProject(token, taskId)
+            : EnsureProjectAllowed(token, OptStr(args, "projectId") ?? token.ProjectId);
         var recipient = ReqStr(args, "recipient");
         var hop = args.TryGetProperty("hopCount", out var h) && h.TryGetInt32(out var hi) ? hi : 0;
-        return FormatPostResult(_service.PostMessage(pid, "direct", sender, ReqStr(args, "text"), recipientId: recipient, taskId: taskId, mentions: [recipient], source: "mcp", hopCount: hop));
+        return FormatPostResult(_service.PostMessage(pid, "direct", token.AgentId, ReqStr(args, "text"), recipientId: recipient, taskId: taskId, mentions: [recipient], source: "mcp", hopCount: hop));
     }
 
     private static object FormatClaimResult((bool Success, string? Error, TaskRecord? Task) res) => new
@@ -179,65 +202,65 @@ public sealed class McpServer
         createdAtUtc = res.Message?.CreatedAtUtc
     };
 
-    private object HandleReadInbox(JsonElement args, string sender)
+    private object HandleReadInbox(AgentToken token, JsonElement args)
     {
-        var pid = EnsureProjectAllowed(OptStr(args, "projectId") ?? _token.ProjectId);
+        var pid = EnsureProjectAllowed(token, OptStr(args, "projectId") ?? token.ProjectId);
         long? after = args.TryGetProperty("afterCursor", out var ac) && ac.TryGetInt64(out var acl) ? acl : null;
-        var msgs = _service.ReadInbox(pid, sender, after, 50);
+        var msgs = _service.ReadInbox(pid, token.AgentId, after, 50);
         return msgs.Select(x => new { seq = x.Seq, x.Message.MessageId, x.Message.Channel, x.Message.SenderId, x.Message.RecipientId, x.Message.TaskId, x.Message.Body, x.Message.CreatedAtUtc }).ToList();
     }
 
-    private object HandleAckMessage(JsonElement args, string sender)
+    private object HandleAckMessage(AgentToken token, JsonElement args)
     {
-        var pid = EnsureProjectAllowed(OptStr(args, "projectId") ?? _token.ProjectId);
+        var pid = EnsureProjectAllowed(token, OptStr(args, "projectId") ?? token.ProjectId);
         var seq = ReqLong(args, "cursor");
-        _service.AckMessage(pid, sender, seq);
+        _service.AckMessage(pid, token.AgentId, seq);
         return new { acked = seq };
     }
 
-    private object HandleReportProgress(JsonElement args, string sender)
+    private object HandleReportProgress(AgentToken token, JsonElement args)
     {
         var tid = ReqStr(args, "taskId");
-        EnsureProjectAllowed(GetTaskProject(tid));
-        _service.ReportProgress(tid, sender, ReqStr(args, "phase"), ReqStr(args, "evidence"), OptStr(args, "runId"));
+        EnsureTaskInProject(token, tid);
+        _service.ReportProgress(tid, token.AgentId, ReqStr(args, "phase"), ReqStr(args, "evidence"), OptStr(args, "runId"));
         return new { ok = true };
     }
 
-    private object HandleReportBlocker(JsonElement args, string sender)
+    private object HandleReportBlocker(AgentToken token, JsonElement args)
     {
         var tid = ReqStr(args, "taskId");
-        EnsureProjectAllowed(GetTaskProject(tid));
-        _service.ReportBlocker(tid, sender, ReqStr(args, "type"), ReqStr(args, "detail"));
+        EnsureTaskInProject(token, tid);
+        _service.ReportBlocker(tid, token.AgentId, ReqStr(args, "type"), ReqStr(args, "detail"));
         return new { ok = true };
     }
 
-    private object HandleSubmitArtifact(JsonElement args, string sender)
+    private object HandleSubmitArtifact(AgentToken token, JsonElement args)
     {
         var tid = ReqStr(args, "taskId");
-        EnsureProjectAllowed(GetTaskProject(tid));
-        return _service.SubmitArtifact(tid, sender, ReqStr(args, "relativePath"), ReqStr(args, "sha256"), OptStr(args, "kind") ?? "patch");
+        EnsureTaskInProject(token, tid);
+        return _service.SubmitArtifact(tid, token.AgentId, ReqStr(args, "relativePath"), ReqStr(args, "sha256"), OptStr(args, "kind") ?? "patch");
     }
 
-    private object HandleRequestReview(JsonElement args, string sender)
+    private object HandleRequestReview(AgentToken token, JsonElement args)
     {
         var tid = ReqStr(args, "taskId");
-        EnsureProjectAllowed(GetTaskProject(tid));
-        _service.RequestReview(tid, sender, OptStr(args, "revision") ?? "v1");
+        EnsureTaskInProject(token, tid);
+        _service.RequestReview(tid, token.AgentId, OptStr(args, "revision") ?? "v1");
         return new { ok = true };
     }
 
-    private object HandleSubmitReview(JsonElement args, string sender)
+    private object HandleSubmitReview(AgentToken token, JsonElement args)
     {
         var tid = ReqStr(args, "taskId");
-        EnsureProjectAllowed(GetTaskProject(tid));
+        EnsureTaskInProject(token, tid);
         var passed = args.TryGetProperty("passed", out var p) && p.ValueKind == JsonValueKind.True;
-        _service.SubmitReview(tid, sender, passed, ReqStr(args, "summary"));
+        _service.SubmitReview(tid, token.AgentId, passed, ReqStr(args, "summary"));
         return new { ok = true, passed };
     }
 
-    private object HandleGetContext(JsonElement args)
+    private object HandleGetContext(AgentToken token, JsonElement args)
     {
-        var pid = EnsureProjectAllowed(ReqStr(args, "projectId"));
+        var pid = EnsureProjectAllowed(token, ReqStr(args, "projectId"));
         var maxChars = args.TryGetProperty("maxChars", out var mc) && mc.TryGetInt32(out var mci) ? Math.Clamp(mci, 200, 8000) : 2000;
         var entries = _service.Store.ListKnowledge(pid);
         var text = string.Join("\n\n", entries.Select(e => $"## [{e.Category}] {e.Title}\n来源: {e.SourceRef}\n{e.Content}"));
@@ -245,15 +268,21 @@ public sealed class McpServer
         return new { projectId = pid, count = entries.Count, content = text };
     }
 
-    private string EnsureProjectAllowed(string projectId)
+    private static string EnsureProjectAllowed(AgentToken token, string projectId)
     {
-        if (_token.ProjectId != "*" && !string.Equals(_token.ProjectId, projectId, StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException($"跨项目访问被拒绝：当前令牌仅限项目 {_token.ProjectId}");
+        if (token.ProjectId != "*" && !string.Equals(token.ProjectId, projectId, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("跨项目访问被拒绝：无权访问该目标项目");
         return projectId;
     }
 
-    private string GetTaskProject(string taskId) =>
-        _service.Store.GetTask(taskId)?.ProjectId ?? throw new KeyNotFoundException($"任务不存在: {taskId}");
+    private string EnsureTaskInProject(AgentToken token, string taskId)
+    {
+        var task = _service.Store.GetTask(taskId);
+        // Never leak whether a task exists in another project
+        if (task is null)
+            throw new UnauthorizedAccessException("无权访问该任务或任务不存在");
+        return EnsureProjectAllowed(token, task.ProjectId);
+    }
 
     private static string ReqStr(JsonElement args, string name) =>
         args.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString()! : throw new ArgumentException($"缺少参数 {name}");

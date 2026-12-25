@@ -11,4 +11,5 @@ obj/
 *.tmp
 release/*.zip
 release/*.exe
+release-v0.5/*.exe
 TestResults/
