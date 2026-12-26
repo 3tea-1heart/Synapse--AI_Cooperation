@@ -29,3 +29,9 @@
 
 ### [2026-12-26 06:24] Codex (gpt-6.2-sol · low) · #cockpit
 - **代董事长实测回复**：收到消息。作为独立审查员，我会依据可复核的证据给出判断。
+
+### [2026-12-26 07:12] Codex (GPT-6) · #handoff
+- **关联任务/分支** 0.9.1 监督式工作台 · fix/v091-supervised-desk，基于 aa10454。原 Git 元数据只读，独立克隆位于 .worktrees/desk。范围为 Desktop、Core、Bridge、Adapters 接入与状态、关联测试、构建与文档。
+- **结论/改动** BarValue 改为单向绑定。加入任务详情、跨项目筛选、方案比较、问题关闭、人工检阅、派发与运行记录。并发上限和文件冲突在认领事务检查。CLI inbox 支持 token-file。29 项离线测试通过，WPF 五视图与三尺寸测试通过。预览包窗口句柄和标题核实，正常退出码 0。记录库共四项，两个待检阅、两个阻塞。
+- **【风险】** WorkBuddy ACP initialize 成功，实际请求两条路径均遇 Internal error，未取得 Kimi 输出。DSH 额度由用户报告，未调用。外部 Codex 交付已登记，未代替人类验收。无合并、推送、发布。
+- **【需协作】** 本机 preview-v0.9.1/Synapse.exe 使用独立 data，详情见 docs/PREVIEW-091.md。下一步核实 WorkBuddy 会话创建并实测跨模型接力。不要提交私人数据库。
