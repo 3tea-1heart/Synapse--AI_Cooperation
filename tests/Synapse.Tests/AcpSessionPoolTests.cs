@@ -38,6 +38,10 @@ public sealed class AcpSessionPoolTests : IDisposable
                   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: j.id, error: { code: -32000, message: 'Auth error', data: { message: '401 Authentication required' } } }) + '\n');
                   return;
                 }
+                for (const [sessionUpdate,status] of [['tool_call','in_progress'],['tool_call_update','completed']]) {
+                  const update={sessionUpdate,kind:'read',toolCallId:'test',title:'PRIVATE_TOOL_ARGS',status};
+                  process.stdout.write(JSON.stringify({ jsonrpc:'2.0',method:'session/update',params:{sessionId:sid,update} })+'\n');
+                }
                 // Emit a private thought chunk that MUST be filtered out!
                 process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_thought_chunk', content: { text: 'SECRET_THOUGHT' } } } }) + '\n');
                 process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { text: `pid=${process.pid};init=${initCount};turn=${turnCount}` } } } }) + '\n');
@@ -63,8 +67,12 @@ public sealed class AcpSessionPoolTests : IDisposable
         Directory.CreateDirectory(ws);
 
         var out1 = new List<string>();
+        var events = new List<EventEnvelope>();
         var r1 = await adapter.RunTaskAsync(new AdapterTaskRequest("p1", "t1", "r1", "ag", ws, "hello 1", _fakeAcpCmd, ModelName: "m1"),
-            ev => { if (ev.Kind == EventKind.MessageDelta) out1.Add(ev.Summary); return Task.CompletedTask; });
+            ev => { events.Add(ev); if (ev.Kind == EventKind.MessageDelta) out1.Add(ev.Summary); return Task.CompletedTask; });
+        Assert.Contains(events, ev => ev.Kind == EventKind.ToolStarted);
+        Assert.Contains(events, ev => ev.Kind == EventKind.ToolResult);
+        Assert.DoesNotContain(events, ev => ev.PayloadJson.Contains("PRIVATE_TOOL_ARGS") || ev.Summary.Contains("PRIVATE_TOOL_ARGS"));
         Assert.True(r1.Succeeded);
         var reply1 = string.Join("", out1);
         Assert.Contains("init=1;turn=1", reply1);

@@ -1,0 +1,51 @@
+name: Run activity preview
+on:
+  push:
+    branches: ['feat/codex-run-activity']
+    paths: ['src/**', 'tests/**', '.github/workflows/run-activity.yml']
+  pull_request:
+    paths: ['src/**', 'tests/**', '.github/workflows/run-activity.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build WPF
+        run: dotnet build src/Synapse.Desktop/Synapse.Desktop.csproj -c Release
+      - name: Offline tests including a scripted ACP process
+        run: dotnet test tests/Synapse.Tests/Synapse.Tests.csproj -c Release --filter "FullyQualifiedName!~LiveAdapters"
+      - name: Stage separate preview for manual review
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          foreach ($app in 'Synapse.Desktop', 'Synapse.Bridge') {
+            dotnet publish "src/$app/$app.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o preview
+            if ($LASTEXITCODE -ne 0) { throw "$app publish failed" }
+          }
+          Copy-Item docs/RUN-ACTIVITY.md preview
+          Set-Location preview
+          Get-FileHash Synapse.exe,Synapse.Bridge.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: Synapse-run-activity-preview-win-x64
+          path: |
+            preview/Synapse.exe
+            preview/Synapse.Bridge.exe
+            preview/RUN-ACTIVITY.md
+            preview/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error

@@ -83,7 +83,8 @@ public enum EventKind
     Artifact,
     Submitted,
     Finished,
-    Heartbeat
+    Heartbeat,
+    MessageSnapshot
 }
 
 public enum DecisionCategory
