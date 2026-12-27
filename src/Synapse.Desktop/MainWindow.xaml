@@ -213,7 +213,7 @@
                                                                 </StackPanel>
                                                             </DockPanel>
                                                             <!-- Real mini quota progress bar inside card -->
-                                                            <ProgressBar Style="{StaticResource SleekBar}" Value="{Binding BarValue}" Maximum="100" Foreground="{Binding BarBrush}" Visibility="{Binding BarVisibility}" Margin="0,7,0,0"/>
+                                                            <ProgressBar Style="{StaticResource SleekBar}" Value="{Binding BarValue, Mode=OneWay}" Maximum="100" Foreground="{Binding BarBrush}" Visibility="{Binding BarVisibility}" Margin="0,7,0,0"/>
                                                         </StackPanel>
                                                     </Border>
                                                 </Button>

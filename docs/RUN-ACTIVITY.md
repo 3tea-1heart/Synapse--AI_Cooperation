@@ -21,3 +21,9 @@ Get-FileHash .\Synapse.exe, .\Synapse.Bridge.exe -Algorithm SHA256
 CI 在 Windows 构建桌面程序并运行离线测试，排除 LiveAdapters。覆盖模拟时钟、迟到事件、回复去重、异常与审批、Codex 结束状态、ACP 结束原因和模拟 ACP 子进程。分支预览检查还会启动打包后的桌面程序，在一次性数据目录核对窗口、输入框、发送与停止按钮、数据库路径和正常退出。运行证据见分支的 Actions。真机界面、真实账号握手、推理及人类验收需单独核对。
 
 协议依据见 [Codex App Server](https://developers.openai.com/codex/app-server/)、[ACP 工具事件](https://agentclientprotocol.com/protocol/tool-calls) 和 [ACP 轮次](https://agentclientprotocol.com/protocol/prompt-turn)。未报告有效结束状态的适配器会标为无法确认。
+
+## 2026-12-27 · Codex 工作交接
+
+本次变更在独立分支 feat/codex-run-activity，涉及桌面工作台、事件类型、Codex 与 ACP 运行状态、离线测试与 Windows 预览构建。交接只记录本轮变更，未改写旧讨论板。尚未合并或正式发布。建议验收运行中切换项目、取消、静默和权限请求。
+
+首轮打包后启动检查在窗口出现前退出。进度条改为单向读取只读值。请以当前分支通过窗口检查的预览件为准，勿使用旧构建。

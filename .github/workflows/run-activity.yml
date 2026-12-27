@@ -48,6 +48,7 @@ jobs:
           Add-Type -AssemblyName UIAutomationTypes
           $root = Join-Path $env:RUNNER_TEMP ("Synapse preview " + [guid]::NewGuid())
           $exe = (Resolve-Path preview/Synapse.exe).Path
+          $started = Get-Date
           $instance = Start-Process -FilePath $exe -ArgumentList "--skip-startup-probes --data-root `"$root`"" -PassThru
           try {
             if (-not $instance.WaitForInputIdle(35000)) { throw "No responsive UI" }
@@ -55,7 +56,13 @@ jobs:
             do {
               Start-Sleep -Milliseconds 350
               $instance.Refresh()
-              if ($instance.HasExited) { throw "Exited before showing window" }
+              if ($instance.HasExited) {
+                Start-Sleep -Seconds 2
+                Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='.NET Runtime';StartTime=$started} -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Message -match 'Application: Synapse.exe' } |
+                  Select-Object -First 1 -ExpandProperty Message | Write-Host
+                throw "Exited before showing window, code $($instance.ExitCode)"
+              }
             } until ($instance.MainWindowHandle -ne 0 -or (Get-Date) -gt $deadline)
             if ($instance.MainWindowHandle -eq 0 -or $instance.MainWindowTitle -notlike 'Synapse*') { throw "No Synapse window" }
             $window = [System.Windows.Automation.AutomationElement]::FromHandle($instance.MainWindowHandle)
