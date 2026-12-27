@@ -1,0 +1,95 @@
+name: Run activity preview
+on:
+  push:
+    branches: ['feat/codex-run-activity']
+    paths: ['src/**', 'tests/**', '.github/workflows/run-activity.yml']
+  pull_request:
+    paths: ['src/**', 'tests/**', '.github/workflows/run-activity.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build WPF
+        run: dotnet build src/Synapse.Desktop/Synapse.Desktop.csproj -c Release
+      - name: Offline tests including a scripted ACP process
+        run: dotnet test tests/Synapse.Tests/Synapse.Tests.csproj -c Release --filter "FullyQualifiedName!~LiveAdapters"
+      - name: Stage separate preview for manual review
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          foreach ($app in 'Synapse.Desktop', 'Synapse.Bridge') {
+            dotnet publish "src/$app/$app.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o preview
+            if ($LASTEXITCODE -ne 0) { throw "$app publish failed" }
+          }
+          Copy-Item docs/RUN-ACTIVITY.md preview
+          '@start "" "%~dp0Synapse.exe" --skip-startup-probes --data-root "%~dp0preview-data"' | Set-Content -Encoding ascii preview/Start-Preview.cmd
+          Set-Location preview
+          Get-FileHash Synapse.exe,Synapse.Bridge.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
+      - name: Open and close the packaged desktop using a disposable profile
+        if: github.event_name == 'push'
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $root = Join-Path $env:RUNNER_TEMP ("Synapse preview " + [guid]::NewGuid())
+          $exe = (Resolve-Path preview/Synapse.exe).Path
+          $started = Get-Date
+          $instance = Start-Process -FilePath $exe -ArgumentList "--skip-startup-probes --data-root `"$root`"" -PassThru
+          try {
+            if (-not $instance.WaitForInputIdle(35000)) { throw "No responsive UI" }
+            $deadline = (Get-Date).AddSeconds(25)
+            do {
+              Start-Sleep -Milliseconds 350
+              $instance.Refresh()
+              if ($instance.HasExited) {
+                Start-Sleep -Seconds 2
+                Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='.NET Runtime';StartTime=$started} -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Message -match 'Application: Synapse.exe' } |
+                  Select-Object -First 1 -ExpandProperty Message | Write-Host
+                throw "Exited before showing window, code $($instance.ExitCode)"
+              }
+            } until ($instance.MainWindowHandle -ne 0 -or (Get-Date) -gt $deadline)
+            if ($instance.MainWindowHandle -eq 0 -or $instance.MainWindowTitle -notlike 'Synapse*') { throw "No Synapse window" }
+            $window = [System.Windows.Automation.AutomationElement]::FromHandle($instance.MainWindowHandle)
+            foreach ($id in 'TxtCockpitPrompt','BtnCockpitSend','BtnCockpitCancel') {
+              $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+              $control = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+              if (-not $control) { throw "Missing control $id" }
+              if ($control.Current.IsEnabled -ne ($id -ne 'BtnCockpitCancel')) { throw "Unexpected enabled state $id" }
+              Write-Host "Ready: $id"
+            }
+            if (-not (Test-Path (Join-Path $root 'state.sqlite'))) { throw "Incorrect data root" }
+            if (-not $instance.CloseMainWindow() -or -not $instance.WaitForExit(15000)) { throw "Graceful close failed" }
+            if ($instance.ExitCode -ne 0) { throw "Exit code $($instance.ExitCode)" }
+            Write-Host 'Window closed normally with exit code 0'
+          } finally {
+            if (-not $instance.HasExited) { $instance.Kill() }
+            $instance.Dispose()
+          }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: Synapse-run-activity-preview-win-x64
+          path: |
+            preview/Synapse.exe
+            preview/Synapse.Bridge.exe
+            preview/RUN-ACTIVITY.md
+            preview/Start-Preview.cmd
+            preview/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error

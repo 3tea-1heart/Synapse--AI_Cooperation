@@ -375,6 +375,15 @@ public sealed class CodexRpcAdapter : IHarnessAdapter
                 using var doc = JsonDocument.Parse(line);
                 var root = doc.RootElement;
 
+                if (root.TryGetProperty("error", out var rpcError) && rpcError.ValueKind == JsonValueKind.Object &&
+                    root.TryGetProperty("id", out var rpcId) && rpcId.ValueKind == JsonValueKind.Number &&
+                    rpcId.TryGetInt32(out var failedId) && failedId is 1 or 2 or 3)
+                {
+                    var reason = rpcError.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String
+                        ? PathSecurity.RedactSecrets(msg.GetString()) : "Codex RPC 请求失败";
+                    await onEvent(MakeEvent(request, EventKind.Failure, threadId, reason, "{}"));
+                    return new AdapterRunResult(false, null, threadId, reason, "rpc_error");
+                }
                 if (root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number && root.TryGetProperty("result", out var res))
                 {
                     var id = idEl.GetInt32();
@@ -418,8 +427,13 @@ public sealed class CodexRpcAdapter : IHarnessAdapter
                     var method = mEl.GetString() ?? "";
                     if (method.Contains("approval", StringComparison.OrdinalIgnoreCase) || method.Contains("requestUserInput", StringComparison.OrdinalIgnoreCase))
                     {
-                        await onEvent(MakeEvent(request, EventKind.PermissionRequest, threadId, $"Codex 请求人工审批: {method}", line));
+                        await onEvent(MakeEvent(request, EventKind.PermissionRequest, threadId, "Codex 请求人工审批", "{}"));
                         return new AdapterRunResult(false, null, threadId, $"等待人工审批: {method}", "approval_required");
+                    }
+                    if (ProtocolActivity.Tool(root) is { } tool)
+                    {
+                        await onEvent(MakeEvent(request, tool.Kind, threadId, tool.Summary, "{}"));
+                        continue;
                     }
                     if (method == "item/agentMessage/delta" && root.TryGetProperty("params", out var dp) && dp.TryGetProperty("delta", out var dTxt))
                     {
@@ -430,7 +444,7 @@ public sealed class CodexRpcAdapter : IHarnessAdapter
                         && item.TryGetProperty("type", out var it) && it.GetString() == "agentMessage")
                     {
                         var txt = item.TryGetProperty("text", out var tx) ? tx.GetString() ?? "Codex 回复完成" : "Codex 回复完成";
-                        await onEvent(MakeEvent(request, EventKind.Progress, threadId, txt, line));
+                        await onEvent(MakeEvent(request, EventKind.MessageSnapshot, threadId, txt, "{}"));
                         continue;
                     }
                     if (method == "account/rateLimits/updated")
@@ -440,11 +454,14 @@ public sealed class CodexRpcAdapter : IHarnessAdapter
                     }
                     if (method == "turn/completed")
                     {
-                        await onEvent(MakeEvent(request, EventKind.Finished, threadId, "Codex turn 已完成", line));
-                        return new AdapterRunResult(true, 0, threadId, "Codex turn 完成", null);
+                        var outcome = ProtocolActivity.CodexEnd(root, threadId, turnId);
+                        await onEvent(MakeEvent(request, outcome.Succeeded ? EventKind.Finished : EventKind.Failure,
+                            threadId, outcome.Summary, "{}"));
+                        return outcome;
                     }
                 }
             }
+            ct.ThrowIfCancellationRequested();
             return new AdapterRunResult(false, proc.HasExited ? proc.ExitCode : null, threadId, "Codex 流意外结束", "stream_closed");
         }
         catch (OperationCanceledException)

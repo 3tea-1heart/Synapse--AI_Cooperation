@@ -558,10 +558,12 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                     }
                     else if (id == 3)
                     {
-                        await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
+                        var outcome = ProtocolActivity.AcpEnd(root, sessionId);
+                        await onEvent(new EventEnvelope($"evt-{Guid.NewGuid():N}", AdapterId, Protocol, "1",
                             request.ProjectId, request.AgentId, sessionId, request.RunId, request.TaskId,
-                            DateTimeOffset.UtcNow, 0, EventKind.Finished, line, "ACP prompt 完成", AdapterId));
-                        return new AdapterRunResult(true, 0, sessionId, "ACP prompt 完成", null);
+                            DateTimeOffset.UtcNow, 0, outcome.Succeeded ? EventKind.Finished : EventKind.Failure,
+                            "{}", outcome.Summary, AdapterId));
+                        return outcome;
                     }
                 }
                 else if (root.TryGetProperty("id", out var errIdEl) && errIdEl.ValueKind == JsonValueKind.Number && root.TryGetProperty("error", out var idErrObj))
@@ -579,11 +581,18 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                     {
                         await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
                             request.ProjectId, request.AgentId, sessionId, request.RunId, request.TaskId,
-                            DateTimeOffset.UtcNow, 0, EventKind.PermissionRequest, line, "ACP 请求人工审批", AdapterId));
+                            DateTimeOffset.UtcNow, 0, EventKind.PermissionRequest, "{}", "ACP 请求人工审批", AdapterId));
                         return new AdapterRunResult(false, null, sessionId, "等待人工审批", "approval_required");
                     }
                     if (method == "session/update")
                     {
+                        if (ProtocolActivity.Tool(root) is { } tool)
+                        {
+                            await onEvent(new EventEnvelope($"evt-{Guid.NewGuid():N}", AdapterId, Protocol, "1",
+                                request.ProjectId, request.AgentId, sessionId, request.RunId, request.TaskId,
+                                DateTimeOffset.UtcNow, 0, tool.Kind, "{}", tool.Summary, AdapterId));
+                            continue;
+                        }
                         var delta = ExtractAcpUpdateText(root);
                         if (!string.IsNullOrEmpty(delta))
                         {
@@ -603,6 +612,7 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                 }
             }
             try { await Task.WhenAny(stderrTask, Task.Delay(300)); } catch { }
+            ct.ThrowIfCancellationRequested();
             return new AdapterRunResult(false, proc.HasExited ? proc.ExitCode : null, sessionId, "ACP 流意外结束" + GetStderrSummary(), "stream_closed");
         }
         catch (OperationCanceledException)
@@ -630,14 +640,7 @@ public sealed class AcpGenericAdapter : IHarnessAdapter
                     return mct.GetString() ?? "";
                 return "";
             }
-            if (updateKind is "tool_call" or "tool_call_update")
-            {
-                if (u.TryGetProperty("title", out var ttl) && ttl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ttl.GetString()))
-                    return $"\n[工具] {ttl.GetString()}\n";
-                return "";
-            }
-            if (u.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.Object && c.TryGetProperty("text", out var ct) && ct.ValueKind == JsonValueKind.String)
-                return ct.GetString() ?? "";
+            // Non-message updates must not become reply text.
             return "";
         }
         if (p.TryGetProperty("delta", out var d) && d.ValueKind == JsonValueKind.String)

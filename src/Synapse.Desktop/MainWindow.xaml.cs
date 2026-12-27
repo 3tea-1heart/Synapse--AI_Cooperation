@@ -34,6 +34,27 @@ public partial class MainWindow : Window
     private string? _lastAiSender;
     private string? _lastAiProjectId;
 
+    private readonly DispatcherTimer _activityTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private RunActivity? _activity;
+    private CockpitBubbleVm? _streamBubble;
+    private string? _runProjectId;
+    private string _runLabel = "";
+    private bool _selectionDeferred;
+    private string? _runAgentId;
+
+    private bool ViewingRun() =>
+        _selectedProjectId == _runProjectId &&
+        (!_filterToActiveAgent || _runAgentId == $"agent-{_registry.Get(_activeAdapterId)?.HarnessId}");
+
+    private void RefreshRunActivity()
+    {
+        if (_activity is null) return;
+        // Keep the status visible when switching context; never move reply text across projects.
+        TxtActivityState.Text = $"{_runLabel} · {_activity.Status}";
+        TxtActivityHistory.Text = _activity.History;
+        TxtActivityHistory.Visibility = string.IsNullOrEmpty(_activity.History) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     public MainWindow()
     {
         InitializeComponent();
@@ -44,6 +65,7 @@ public partial class MainWindow : Window
 
         _service.StateChanged += () => Dispatcher.InvokeAsync(RefreshAllViews);
         _syncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _activityTimer.Tick += (_, _) => RefreshRunActivity();
         _syncTimer.Tick += (_, _) =>
         {
             RefreshLiveFeedAndWaiting();
@@ -62,12 +84,24 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
-            await RunProbeAllAsync(silentIfFast: true);
-            await SelectAdapterAsync(_activeAdapterId);
+            // Keep the regular startup path unchanged. Preview users and CI can
+            // choose to inspect the UI before any local adapter is contacted.
+            if (Environment.GetCommandLineArgs().Skip(1).Contains("--skip-startup-probes", StringComparer.OrdinalIgnoreCase))
+            {
+                TopStatusHint.Text = "已跳过启动探测 · 点「刷新」连接";
+                _selectionDeferred = true;
+                TxtActiveModelPill.Text = "尚未探测";
+            }
+            else
+            {
+                await RunProbeAllAsync(silentIfFast: true);
+                await SelectAdapterAsync(_activeAdapterId);
+            }
             _syncTimer.Start();
         };
         Closed += (_, _) =>
         {
+            _activityTimer.Stop();
             _syncTimer.Stop();
             foreach (var kv in _activeRuns) { try { kv.Value.Cancel(); } catch { } }
             _registry.DisposePools();
@@ -215,6 +249,7 @@ public partial class MainWindow : Window
     {
         var adapter = _registry.Get(adapterId) ?? _registry.Get("codex-rpc");
         if (adapter is null) return;
+        _selectionDeferred = false;
         _activeAdapterId = adapter.AdapterId;
         // P1.2 fix: guard against async model-list race when user switches rapidly
         var myGen = Interlocked.Increment(ref _selectionGeneration);
@@ -270,7 +305,11 @@ public partial class MainWindow : Window
     private void CmbCockpitTask_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshRosterAndHeader();
 
     // ─── Probe All Adapters (Read-Only, Zero Model Inference) ────────
-    private async void BtnProbeAll_Click(object sender, RoutedEventArgs e) => await RunProbeAllAsync(false);
+    private async void BtnProbeAll_Click(object sender, RoutedEventArgs e)
+    {
+        await RunProbeAllAsync(false);
+        if (_selectionDeferred) await SelectAdapterAsync(_activeAdapterId);
+    }
 
     private async Task RunProbeAllAsync(bool silentIfFast)
     {
@@ -646,7 +685,19 @@ public partial class MainWindow : Window
             var isUser = m.SenderId == "董事长";
             var vm = CreateBubbleVm(isUser, m.MessageId, m.SenderId, ChannelToZh(m.Channel), m.Body, m.CreatedAtUtc.ToLocalTime());
             _chatBubbles.Add(vm);
+            if (!isUser && m.Channel == "cockpit" && RunActivity.IsIncomplete(m.Body))
+            {
+                _lastAiReplyText = _lastAiSender = _lastAiProjectId = null;
+                vm.FeedbackChips.Clear();
+                continue;
+            }
             if (!isUser) { _lastAiReplyText = m.Body; _lastAiSender = m.SenderId; _lastAiProjectId = m.ProjectId; }
+        }
+        if (_streamBubble is not null && ViewingRun())
+        {
+            _lastAiReplyText = _lastAiSender = _lastAiProjectId = null;
+            EmptyWorkspaceHint.Visibility = Visibility.Collapsed;
+            _chatBubbles.Add(_streamBubble);
         }
         CockpitChatScroll.ScrollToEnd();
     }
@@ -709,12 +760,11 @@ public partial class MainWindow : Window
         EmptyWorkspaceHint.Visibility = Visibility.Collapsed;
         TxtCockpitPrompt.Clear();
         _chatBubbles.Add(CreateBubbleVm(true, $"u-{Guid.NewGuid():N}", "你", $"{shortName} · {model ?? "default"}", prompt, DateTimeOffset.Now));
-        var aiBubble = CreateBubbleVm(false, $"a-{Guid.NewGuid():N}", agentId, $"{model ?? "default"} · {(readOnly ? "只读" : "可写")}", "正在连接并思考中…", DateTimeOffset.Now);
+        var aiBubble = CreateBubbleVm(false, $"a-{Guid.NewGuid():N}", agentId, $"{model ?? "default"} · {(readOnly ? "只读" : "可写")}", "等待连接和回复…", DateTimeOffset.Now);
         _chatBubbles.Add(aiBubble);
         CockpitChatScroll.ScrollToEnd();
 
-        if (proj is not null)
-            _service.PostMessage(proj.ProjectId, "cockpit", "董事长", prompt, recipientId: agentId, taskId: task?.TaskId, source: "workspace-ui", isDemo: adapter.IsDemo);
+        _service.PostMessage(proj.ProjectId, "cockpit", "董事长", prompt, recipientId: agentId, taskId: task?.TaskId, source: "workspace-ui", isDemo: adapter.IsDemo);
 
         var runId = $"run-{Guid.NewGuid().ToString("N")[..8]}";
         var runCts = new CancellationTokenSource();
@@ -723,7 +773,16 @@ public partial class MainWindow : Window
         BtnCockpitCancel.IsEnabled = true;
         TxtCockpitRunStatus.Text = $"正在等待 {shortName} 回复…";
 
-        var sb = new StringBuilder();
+        var activity = _activity = new RunActivity(runId);
+        _lastAiReplyText = _lastAiSender = _lastAiProjectId = null;
+        _runProjectId = proj.ProjectId;
+        _runLabel = shortName;
+        _runAgentId = agentId;
+        _streamBubble = aiBubble;
+        TxtActivityContext.Text = $"{proj.Name} · {shortName} · {model ?? "default"} · {(readOnly ? "只读" : "隔离工作区")} · {runId}";
+        RunActivityPanel.Visibility = Visibility.Visible;
+        RefreshRunActivity();
+        _activityTimer.Start();
         try
         {
             _service.Settings.AdapterPathOverrides.TryGetValue(adapter.AdapterId, out var ov);
@@ -735,32 +794,36 @@ public partial class MainWindow : Window
 
             var res = await adapter.RunTaskAsync(req, async ev =>
             {
-                if (proj is not null) _service.Store.AppendEvent(ev);
-                if (ev.Kind == EventKind.MessageDelta || (ev.Kind == EventKind.Progress && ev.Summary.Length > 2 && sb.Length == 0))
+                if (ev.RunId != runId || ev.ProjectId != proj.ProjectId) return;
+                _service.Store.AppendEvent(ev);
+                await Dispatcher.InvokeAsync(() =>
                 {
-                    sb.Append(ev.Summary);
-                    await Dispatcher.InvokeAsync(() =>
+                    if (activity.Observe(ev))
                     {
-                        aiBubble.Content = sb.ToString();
-                        CockpitChatScroll.ScrollToEnd();
-                    });
-                }
+                        aiBubble.Content = activity.Reply;
+                        if (ViewingRun()) CockpitChatScroll.ScrollToEnd();
+                    }
+                    if (ev.Kind != EventKind.MessageDelta) RefreshRunActivity();
+                });
             }, runCts.Token);
 
-            var finalText = sb.Length > 0 ? sb.ToString() : res.Summary;
-            aiBubble.Content = res.Succeeded ? finalText : $"**未完成**：{finalText}";
-            aiBubble.RefreshFeedbackChips(finalText);
-            _lastAiReplyText = finalText;
-            _lastAiSender = agentId;
-            _lastAiProjectId = proj.ProjectId;
+            var finalText = activity.Finish(res);
+            aiBubble.Content = finalText;
+            if (res.Succeeded) aiBubble.RefreshFeedbackChips(finalText);
+            if (ViewingRun())
+            {
+                _lastAiReplyText = res.Succeeded ? finalText : null;
+                _lastAiSender = res.Succeeded ? agentId : null;
+                _lastAiProjectId = res.Succeeded ? proj.ProjectId : null;
+            }
 
             if (!res.Succeeded && (
-                finalText.Contains("401", StringComparison.OrdinalIgnoreCase) ||
-                finalText.Contains("Authentication required", StringComparison.OrdinalIgnoreCase) ||
-                finalText.Contains("Authentication Fails", StringComparison.OrdinalIgnoreCase) ||
-                finalText.Contains("Insufficient Balance", StringComparison.OrdinalIgnoreCase)))
+                res.Summary.Contains("401", StringComparison.OrdinalIgnoreCase) ||
+                res.Summary.Contains("Authentication required", StringComparison.OrdinalIgnoreCase) ||
+                res.Summary.Contains("Authentication Fails", StringComparison.OrdinalIgnoreCase) ||
+                res.Summary.Contains("Insufficient Balance", StringComparison.OrdinalIgnoreCase)))
             {
-                var isBal = finalText.Contains("Insufficient Balance", StringComparison.OrdinalIgnoreCase);
+                var isBal = res.Summary.Contains("Insufficient Balance", StringComparison.OrdinalIgnoreCase);
                 var exAgent = _service.Store.GetAgent(agentId);
                 if (exAgent is not null)
                     _service.Store.UpsertAgent(exAgent with
@@ -770,18 +833,27 @@ public partial class MainWindow : Window
                     });
             }
 
-            if (proj is not null)
-                _service.PostMessage(proj.ProjectId, "cockpit", agentId, aiBubble.Content, recipientId: "董事长", taskId: task?.TaskId, source: adapter.AdapterId, isDemo: adapter.IsDemo);
+            _service.PostMessage(proj.ProjectId, "cockpit", agentId, aiBubble.Content, recipientId: "董事长", taskId: task?.TaskId, source: adapter.AdapterId, isDemo: adapter.IsDemo);
 
-            TxtCockpitRunStatus.Text = res.Succeeded ? $"{shortName} 回复完成 · {DateTime.Now:HH:mm:ss}" : $"未完成：{res.Error}";
+            TxtCockpitRunStatus.Text = $"{shortName} · {DateTime.Now:HH:mm:ss}";
+        }
+        catch (OperationCanceledException) when (runCts.IsCancellationRequested)
+        {
+            aiBubble.Content = activity.Finish(new(false, null, null, "本次运行已取消", "cancelled"));
+            TxtCockpitRunStatus.Text = "运行已取消";
         }
         catch (Exception ex)
         {
-            aiBubble.Content = $"**运行异常**：{PathSecurity.RedactSecrets(ex.Message)}";
+            var reason = PathSecurity.RedactSecrets(ex.Message);
+            aiBubble.Content = activity.Ended ? aiBubble.Content + $"\n\n**保存结果异常**　{reason}"
+                : activity.Finish(new(false, null, null, reason, "exception"));
             TxtCockpitRunStatus.Text = "运行异常";
         }
         finally
         {
+            _activityTimer.Stop();
+            RefreshRunActivity();
+            _streamBubble = null;
             _activeRuns.TryRemove(runId, out _);
             runCts.Dispose();
             BtnCockpitSend.IsEnabled = true;
@@ -792,6 +864,8 @@ public partial class MainWindow : Window
 
     private void BtnCockpitCancel_Click(object sender, RoutedEventArgs e)
     {
+        _activity?.StopRequested();
+        RefreshRunActivity();
         foreach (var kv in _activeRuns) { try { kv.Value.Cancel(); } catch { } }
         TxtCockpitRunStatus.Text = "正在停止当前 AI 任务…";
     }
@@ -1121,6 +1195,8 @@ public partial class MainWindow : Window
         else
         {
             // S04 fix: emergency stop IMMEDIATELY cancels all active managed runs!
+            _activity?.StopRequested();
+            RefreshRunActivity();
             int cancelled = 0;
             foreach (var kv in _activeRuns)
             {

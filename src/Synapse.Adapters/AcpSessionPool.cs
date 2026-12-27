@@ -402,10 +402,12 @@ public sealed class AcpSessionPool : IDisposable
                                 DateTimeOffset.UtcNow, 0, EventKind.Failure, line, msg, AdapterId));
                             return new AdapterRunResult(false, null, SessionId, msg, "acp_error");
                         }
-                        await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
+                        var outcome = ProtocolActivity.AcpEnd(root, SessionId);
+                        await onEvent(new EventEnvelope($"evt-{Guid.NewGuid():N}", AdapterId, Protocol, "1",
                             request.ProjectId, request.AgentId, SessionId, request.RunId, request.TaskId,
-                            DateTimeOffset.UtcNow, 0, EventKind.Finished, line, $"ACP prompt 完成（第 {TurnCount} 轮复用）", AdapterId));
-                        return new AdapterRunResult(true, 0, SessionId, "ACP prompt 完成", null);
+                            DateTimeOffset.UtcNow, 0, outcome.Succeeded ? EventKind.Finished : EventKind.Failure,
+                            "{}", outcome.Summary, AdapterId));
+                        return outcome;
                     }
 
                     if (root.TryGetProperty("method", out var mEl))
@@ -415,11 +417,18 @@ public sealed class AcpSessionPool : IDisposable
                         {
                             await onEvent(new EventEnvelope($"evt-{Guid.NewGuid().ToString("N")[..10]}", AdapterId, Protocol, "1",
                                 request.ProjectId, request.AgentId, SessionId, request.RunId, request.TaskId,
-                                DateTimeOffset.UtcNow, 0, EventKind.PermissionRequest, line, "ACP 请求人工审批", AdapterId));
+                                DateTimeOffset.UtcNow, 0, EventKind.PermissionRequest, "{}", "ACP 请求人工审批", AdapterId));
                             return new AdapterRunResult(false, null, SessionId, "等待人工审批", "approval_required");
                         }
                         if (method == "session/update")
                         {
+                            if (ProtocolActivity.Tool(root) is { } tool)
+                            {
+                                await onEvent(new EventEnvelope($"evt-{Guid.NewGuid():N}", AdapterId, Protocol, "1",
+                                    request.ProjectId, request.AgentId, SessionId, request.RunId, request.TaskId,
+                                    DateTimeOffset.UtcNow, 0, tool.Kind, "{}", tool.Summary, AdapterId));
+                                continue;
+                            }
                             var delta = extractUpdateText(root);
                             if (!string.IsNullOrEmpty(delta))
                             {
