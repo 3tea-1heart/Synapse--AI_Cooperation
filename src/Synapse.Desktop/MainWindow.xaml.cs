@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private CockpitBubbleVm? _streamBubble;
     private string? _runProjectId;
     private string _runLabel = "";
+    private bool _selectionDeferred;
     private string? _runAgentId;
 
     private bool ViewingRun() =>
@@ -83,8 +84,19 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
-            await RunProbeAllAsync(silentIfFast: true);
-            await SelectAdapterAsync(_activeAdapterId);
+            // Keep the regular startup path unchanged. Preview users and CI can
+            // choose to inspect the UI before any local adapter is contacted.
+            if (Environment.GetCommandLineArgs().Skip(1).Contains("--skip-startup-probes", StringComparer.OrdinalIgnoreCase))
+            {
+                TopStatusHint.Text = "已跳过启动探测 · 点「刷新」连接";
+                _selectionDeferred = true;
+                TxtActiveModelPill.Text = "尚未探测";
+            }
+            else
+            {
+                await RunProbeAllAsync(silentIfFast: true);
+                await SelectAdapterAsync(_activeAdapterId);
+            }
             _syncTimer.Start();
         };
         Closed += (_, _) =>
@@ -237,6 +249,7 @@ public partial class MainWindow : Window
     {
         var adapter = _registry.Get(adapterId) ?? _registry.Get("codex-rpc");
         if (adapter is null) return;
+        _selectionDeferred = false;
         _activeAdapterId = adapter.AdapterId;
         // P1.2 fix: guard against async model-list race when user switches rapidly
         var myGen = Interlocked.Increment(ref _selectionGeneration);
@@ -292,7 +305,11 @@ public partial class MainWindow : Window
     private void CmbCockpitTask_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshRosterAndHeader();
 
     // ─── Probe All Adapters (Read-Only, Zero Model Inference) ────────
-    private async void BtnProbeAll_Click(object sender, RoutedEventArgs e) => await RunProbeAllAsync(false);
+    private async void BtnProbeAll_Click(object sender, RoutedEventArgs e)
+    {
+        await RunProbeAllAsync(false);
+        if (_selectionDeferred) await SelectAdapterAsync(_activeAdapterId);
+    }
 
     private async Task RunProbeAllAsync(bool silentIfFast)
     {

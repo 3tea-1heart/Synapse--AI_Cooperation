@@ -1,13 +1,13 @@
 # Synapse · 工作台运行状态预览
 
-这是独立分支的 Windows x64 验收构建，未签名。请解压到新文件夹，不要覆盖旧版。可在解压目录的 PowerShell 中使用单独的数据目录启动。
+这是独立分支的 Windows x64 验收构建，未签名。请解压到新文件夹，不要覆盖旧版。双击 Start-Preview.cmd，或在解压目录的 PowerShell 运行以下命令。两者都使用独立数据目录并跳过启动探测。
 
 ```powershell
 Get-FileHash .\Synapse.exe, .\Synapse.Bridge.exe -Algorithm SHA256
-.\Synapse.exe --data-root "$PWD\preview-data"
+.\Synapse.exe --skip-startup-probes --data-root "$PWD\preview-data"
 ```
 
-核对同包 SHA256SUMS.txt 可检测解压损坏。预览数据目录只隔离 Synapse 自身的数据。已有客户端的启动探测、登录状态及外部模型调用仍取决于本机配置。发送真实提示词可能消耗额度。
+核对同包 SHA256SUMS.txt 可检测解压损坏。预览数据目录只隔离 Synapse 自身的数据。直接运行 EXE 仍按原有设置启动。跳过启动探测只影响首次加载，点击刷新、选择其他 AI 或发送后仍可能连接本机客户端。发送真实提示词可能消耗额度。
 
 ## 看一次运行
 
@@ -18,10 +18,6 @@ Get-FileHash .\Synapse.exe, .\Synapse.Bridge.exe -Algorithm SHA256
 
 ## 验证范围
 
-CI 在 Windows 构建桌面程序并运行离线测试，排除 LiveAdapters。覆盖模拟时钟、迟到事件、回复去重、异常与审批、Codex 结束状态、ACP 结束原因和模拟 ACP 子进程。运行证据见分支的 Actions。真机界面、真实账号握手、推理及人类验收需单独核对。
+CI 在 Windows 构建桌面程序并运行离线测试，排除 LiveAdapters。覆盖模拟时钟、迟到事件、回复去重、异常与审批、Codex 结束状态、ACP 结束原因和模拟 ACP 子进程。分支预览检查还会启动打包后的桌面程序，在一次性数据目录核对窗口、输入框、发送与停止按钮、数据库路径和正常退出。运行证据见分支的 Actions。真机界面、真实账号握手、推理及人类验收需单独核对。
 
 协议依据见 [Codex App Server](https://developers.openai.com/codex/app-server/)、[ACP 工具事件](https://agentclientprotocol.com/protocol/tool-calls) 和 [ACP 轮次](https://agentclientprotocol.com/protocol/prompt-turn)。未报告有效结束状态的适配器会标为无法确认。
-
-## 2026-12-27 · Codex 工作交接
-
-本次变更在独立分支 feat/codex-run-activity，涉及桌面工作台、事件类型、Codex 与 ACP 运行状态、离线测试与 Windows 预览构建。交接只记录本轮变更，未改写旧讨论板。尚未合并或正式发布。建议验收运行中切换项目、取消、静默和权限请求。
