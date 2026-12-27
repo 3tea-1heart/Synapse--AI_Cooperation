@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private RunActivity? _activity;
     private CockpitBubbleVm? _streamBubble;
     private string? _runProjectId;
+    private string _runLabel = "";
     private string? _runAgentId;
 
     private bool ViewingRun() =>
@@ -48,7 +49,7 @@ public partial class MainWindow : Window
     {
         if (_activity is null) return;
         // Keep the status visible when switching context; never move reply text across projects.
-        TxtActivityState.Text = _activity.Status;
+        TxtActivityState.Text = $"{_runLabel} · {_activity.Status}";
         TxtActivityHistory.Text = _activity.History;
         TxtActivityHistory.Visibility = string.IsNullOrEmpty(_activity.History) ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -667,10 +668,17 @@ public partial class MainWindow : Window
             var isUser = m.SenderId == "董事长";
             var vm = CreateBubbleVm(isUser, m.MessageId, m.SenderId, ChannelToZh(m.Channel), m.Body, m.CreatedAtUtc.ToLocalTime());
             _chatBubbles.Add(vm);
+            if (!isUser && m.Channel == "cockpit" && RunActivity.IsIncomplete(m.Body))
+            {
+                _lastAiReplyText = _lastAiSender = _lastAiProjectId = null;
+                vm.FeedbackChips.Clear();
+                continue;
+            }
             if (!isUser) { _lastAiReplyText = m.Body; _lastAiSender = m.SenderId; _lastAiProjectId = m.ProjectId; }
         }
         if (_streamBubble is not null && ViewingRun())
         {
+            _lastAiReplyText = _lastAiSender = _lastAiProjectId = null;
             EmptyWorkspaceHint.Visibility = Visibility.Collapsed;
             _chatBubbles.Add(_streamBubble);
         }
@@ -739,8 +747,7 @@ public partial class MainWindow : Window
         _chatBubbles.Add(aiBubble);
         CockpitChatScroll.ScrollToEnd();
 
-        if (proj is not null)
-            _service.PostMessage(proj.ProjectId, "cockpit", "董事长", prompt, recipientId: agentId, taskId: task?.TaskId, source: "workspace-ui", isDemo: adapter.IsDemo);
+        _service.PostMessage(proj.ProjectId, "cockpit", "董事长", prompt, recipientId: agentId, taskId: task?.TaskId, source: "workspace-ui", isDemo: adapter.IsDemo);
 
         var runId = $"run-{Guid.NewGuid().ToString("N")[..8]}";
         var runCts = new CancellationTokenSource();
@@ -750,7 +757,9 @@ public partial class MainWindow : Window
         TxtCockpitRunStatus.Text = $"正在等待 {shortName} 回复…";
 
         var activity = _activity = new RunActivity(runId);
+        _lastAiReplyText = _lastAiSender = _lastAiProjectId = null;
         _runProjectId = proj.ProjectId;
+        _runLabel = shortName;
         _runAgentId = agentId;
         _streamBubble = aiBubble;
         TxtActivityContext.Text = $"{proj.Name} · {shortName} · {model ?? "default"} · {(readOnly ? "只读" : "隔离工作区")} · {runId}";
@@ -777,7 +786,7 @@ public partial class MainWindow : Window
                         aiBubble.Content = activity.Reply;
                         if (ViewingRun()) CockpitChatScroll.ScrollToEnd();
                     }
-                    else RefreshRunActivity();
+                    if (ev.Kind != EventKind.MessageDelta) RefreshRunActivity();
                 });
             }, runCts.Token);
 
@@ -807,8 +816,7 @@ public partial class MainWindow : Window
                     });
             }
 
-            if (proj is not null)
-                _service.PostMessage(proj.ProjectId, "cockpit", agentId, aiBubble.Content, recipientId: "董事长", taskId: task?.TaskId, source: adapter.AdapterId, isDemo: adapter.IsDemo);
+            _service.PostMessage(proj.ProjectId, "cockpit", agentId, aiBubble.Content, recipientId: "董事长", taskId: task?.TaskId, source: adapter.AdapterId, isDemo: adapter.IsDemo);
 
             TxtCockpitRunStatus.Text = $"{shortName} · {DateTime.Now:HH:mm:ss}";
         }

@@ -107,5 +107,12 @@ public sealed class RunActivity(string runId, TimeProvider? timeProvider = null)
         return _final = $"**{_phase}**　{summary}{partial}";
     }
 
+    // Older cockpit rows have only message text, without an outcome column.
+    public static bool IsIncomplete(string body) =>
+        body.StartsWith("**未完成**", StringComparison.Ordinal) ||
+        body.StartsWith("**运行异常**", StringComparison.Ordinal) ||
+        body.StartsWith("**已停止**", StringComparison.Ordinal) ||
+        body.StartsWith("**需要审批，本次已结束**", StringComparison.Ordinal);
+
     private string? _final;
 }

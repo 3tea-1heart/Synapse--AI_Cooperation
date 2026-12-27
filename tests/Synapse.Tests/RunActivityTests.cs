@@ -64,6 +64,9 @@ public sealed class RunActivityTests
         run.Observe(E(EventKind.MessageDelta,"partial"));
         var result = run.Finish(new(false,null,null,"please confirm","approval_required"));
         Assert.Contains("审批",run.Status);
+        Assert.True(RunActivity.IsIncomplete(result));
+        Assert.True(RunActivity.IsIncomplete("**未完成**：stream_closed"));
+        Assert.False(RunActivity.IsIncomplete("文档中提及 **未完成** 不会被丢弃"));
         Assert.Contains("please confirm",result);
         Assert.Contains("partial",result);
         Assert.Equal(result,run.Finish(new(true,0,null,"ignore",null)));
